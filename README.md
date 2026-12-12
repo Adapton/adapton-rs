@@ -61,15 +61,18 @@ sorted chunks, a **demand** that says how much of that stream a program needs (`
 tuned for Rust at each size. Every ratio is Rust against Rust: the same program with the graph against the same program
 without it. Every repair is checked against a sort from scratch, outside the clock.
 
-- **The DCG pays for itself within about three edits at every size.** For the first chunk it pays within the first
-  edit (0.3 to 0.6 edits against the array plain sort); for the whole output after 1.6 to 2.7.
-- **The best K rises with the input:** 10 at 50,000 and 100,000, 12 at 500,000 and 1,000,000.
+- **The DCG pays for itself within about four edits at every size.** For the first chunk it pays within the first
+  edit (0.25 to 0.72 edits against the array plain sort); for the whole output after 1.1 to 4.0.
+- **The best K rises with the input:** 10 at 50,000, 12 from 100,000 to 1,000,000.
 - **Laziness and reuse, apart** (the 2 × 2): against a lazy sort from scratch that stops at the same prefix, the first
-  chunk pays after 1.2 to 1.9 edits; a repair costs 5 to 15 times less than that lazy sort for the first chunk, and up
-  to 32 times less for the whole output. Reuse grows with the input.
+  chunk pays after 1.2 to 1.9 edits; a repair costs about 5 to 14 times less than that lazy sort for the first chunk,
+  and up to 31 times less for the whole output. Reuse grows with the input.
 - **The minimum element never pays against a plain scan** in Rust: a scan costs less than one repair.
-- **Memory over kept edits grows with the input** for the whole output (0.03 MB an edit at 50,000, 0.76 at
+- **Memory over kept edits grows with the input** for the whole output (0.03 MB an edit at 50,000, 0.87 at
   1,000,000); what holds it is not yet measured.
+
+Measured on adapton-rs 0.1.1, every result checked element for element against a sort from scratch; the report's
+first version measured 0.1.0, whose missing allocation edges could lose an element after kept edits (fixed in 0.1.1).
 
 ### Crossover plots
 
@@ -98,14 +101,14 @@ edits after which the first run plus a repair per edit costs less than a plain s
 
 | elements | K | chunks | plain sort | overhead, #one | overhead, #all | repair, #one | repair, #all | crossover, #one | crossover, #all |
 |---|---|---|---|---|---|---|---|---|---|
-| 50,000 | 10 | 54 | 5.1 ms | 1.33 | 2.64 | 566 µs | 820 µs | 0.37 | 1.96 |
-| 50,000 | 12 | 14 | 5.1 ms | 1.13 | 1.73 | 860 µs | 1.3 ms | 0.16 | 0.99 |
-| 100,000 | 10 | 115 | 10.5 ms | 1.28 | 3.13 | 736 µs | 1.4 ms | 0.31 | 2.47 |
-| 100,000 | 14 | 10 | 10.5 ms | 1.23 | 1.79 | 2.9 ms | 4.5 ms | 0.31 | 1.38 |
-| 500,000 | 12 | 115 | 43.8 ms | 1.51 | 3.51 | 2.3 ms | 5.6 ms | 0.54 | 2.89 |
-| 500,000 | 16 | 9 | 43.4 ms | 1.65 | 2.52 | 16.7 ms | 24.7 ms | 1.06 | 3.68 |
-| 1,000,000 | 12 | 238 | 121 ms | 1.36 | 3.44 | 5.1 ms | 8.7 ms | 0.38 | 2.63 |
-| 1,000,000 | 14 | 61 | 121 ms | 1.37 | 2.86 | 6.4 ms | 14.7 ms | 0.39 | 2.12 |
+| 50,000 | 10 | 54 | 5.8 ms | 1.42 | 2.85 | 862 µs | 1.1 ms | 0.49 | 2.29 |
+| 50,000 | 12 | 14 | 5.7 ms | 1.21 | 1.79 | 1.0 ms | 1.6 ms | 0.26 | 1.10 |
+| 100,000 | 12 | 34 | 11.8 ms | 1.23 | 2.19 | 952 µs | 1.7 ms | 0.25 | 1.39 |
+| 100,000 | 14 | 10 | 11.8 ms | 1.26 | 1.79 | 3.4 ms | 5.1 ms | 0.37 | 1.38 |
+| 500,000 | 12 | 115 | 59.5 ms | 1.67 | 4.36 | 4.0 ms | 9.1 ms | 0.72 | 3.96 |
+| 500,000 | 16 | 9 | 61.0 ms | 1.79 | 2.51 | 27.5 ms | 34.4 ms | 1.43 | 3.45 |
+| 1,000,000 | 12 | 238 | 120 ms | 1.42 | 3.91 | 5.6 ms | 10.1 ms | 0.44 | 3.19 |
+| 1,000,000 | 16 | 18 | 117 ms | 1.70 | 2.55 | 21.2 ms | 36.3 ms | 0.86 | 2.25 |
 
 How a repair and the plain sort grow with the input (log–log):
 
@@ -119,18 +122,18 @@ reuse (B ÷ D), and laziness inside repairs (C ÷ D) come apart, the algorithm, 
 
 | elements | K | demand | elements held | tree plain sort (values only) | A: lazy plain sort, whole output | B: lazy plain sort, this demand | C: repair, whole output | D: repair, this demand | laziness from scratch (A ÷ B) | reuse at this demand (B ÷ D) | laziness in repairs (C ÷ D) | crossover, the DCG against B (edits) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 50,000 | 10 | #one | 478 | 5.6 ms | 5.3 ms | 2.7 ms | 820 µs | 566 µs | 2.0× | 4.8× | 1.5× | 1.89 |
-|  |  | #fraction 0.1 | 8,146 | 5.6 ms | 5.3 ms | 3.3 ms | 820 µs | 660 µs | 1.6× | 5.0× | 1.2× | 1.81 |
-|  |  | #all | 50,000 | 5.5 ms | 5.3 ms | 5.3 ms | 820 µs | 820 µs | 1.0× | 6.5× | 1.0× | 1.79 |
-| 100,000 | 10 | #one | 311 | 11.3 ms | 13.4 ms | 5.2 ms | 1.4 ms | 736 µs | 2.6× | 7.1× | 1.9× | 1.82 |
-|  |  | #fraction 0.1 | 17,958 | 11.3 ms | 13.4 ms | 7.3 ms | 1.4 ms | 814 µs | 1.8× | 8.9× | 1.8× | 1.40 |
-|  |  | #all | 100,000 | 11.2 ms | 13.4 ms | 13.4 ms | 1.4 ms | 1.4 ms | 1.0× | 9.4× | 1.0× | 1.61 |
-| 500,000 | 12 | #one | 405 | 46.6 ms | 100 ms | 30.9 ms | 5.6 ms | 2.3 ms | 3.2× | 13.5× | 2.4× | 1.23 |
-|  |  | #fraction 0.1 | 27,138 | 47.4 ms | 100 ms | 34.1 ms | 5.6 ms | 2.5 ms | 2.9× | 13.6× | 2.2× | 1.47 |
-|  |  | #all | 500,000 | 45.8 ms | 100 ms | 100 ms | 5.6 ms | 5.6 ms | 1.0× | 17.9× | 1.0× | 0.54 |
-| 1,000,000 | 12 | #one | 481 | 129 ms | 276 ms | 74.5 ms | 8.7 ms | 5.1 ms | 3.7× | 14.7× | 1.7× | 1.30 |
-|  |  | #fraction 0.1 | 1,000,000 | 130 ms | 276 ms | 284 ms | 8.7 ms | 8.5 ms | 1.0× | 33.3× | 1.0× | 0.52 |
-|  |  | #all | 1,000,000 | 129 ms | 276 ms | 276 ms | 8.7 ms | 8.7 ms | 1.0× | 31.9× | 1.0× | 0.52 |
+| 50,000 | 10 | #one | 478 | 6.3 ms | 6.6 ms | 3.9 ms | 1.1 ms | 862 µs | 1.7× | 4.5× | 1.3× | 1.46 |
+|  |  | #fraction 0.1 | 8,146 | 6.4 ms | 6.6 ms | 4.4 ms | 1.1 ms | 899 µs | 1.5× | 4.9× | 1.2× | 1.62 |
+|  |  | #all | 50,000 | 6.4 ms | 6.6 ms | 6.6 ms | 1.1 ms | 1.1 ms | 1.0× | 6.0× | 1.0× | 1.81 |
+| 100,000 | 12 | #one | 1,656 | 12.8 ms | 12.2 ms | 5.6 ms | 1.7 ms | 952 µs | 2.2× | 5.9× | 1.8× | 1.90 |
+|  |  | #fraction 0.1 | 17,958 | 12.7 ms | 12.2 ms | 6.8 ms | 1.7 ms | 1.1 ms | 1.8× | 6.3× | 1.5× | 1.71 |
+|  |  | #all | 100,000 | 12.9 ms | 12.2 ms | 12.2 ms | 1.7 ms | 1.7 ms | 1.0× | 7.3× | 1.0× | 1.30 |
+| 500,000 | 12 | #one | 405 | 64.9 ms | 195 ms | 47.9 ms | 9.1 ms | 4.0 ms | 4.1× | 11.9× | 2.3× | 1.17 |
+|  |  | #fraction 0.1 | 27,138 | 64.9 ms | 195 ms | 54.9 ms | 9.1 ms | 4.1 ms | 3.6× | 13.5× | 2.2× | 1.12 |
+|  |  | #all | 500,000 | 64.5 ms | 195 ms | 195 ms | 9.1 ms | 9.1 ms | 1.0× | 21.5× | 1.0× | 0.35 |
+| 1,000,000 | 12 | #one | 481 | 130 ms | 313 ms | 77.8 ms | 10.1 ms | 5.6 ms | 4.0× | 13.8× | 1.8× | 1.28 |
+|  |  | #fraction 0.1 | 1,000,000 | 129 ms | 313 ms | 319 ms | 10.1 ms | 9.9 ms | 1.0× | 32.3× | 1.0× | 0.50 |
+|  |  | #all | 1,000,000 | 128 ms | 313 ms | 313 ms | 10.1 ms | 10.1 ms | 1.0× | 30.9× | 1.0× | 0.50 |
 
 ### Memory
 
@@ -143,10 +146,10 @@ Growth in MB an edit, at each size's fastest-repairing K:
 
 | elements | array plain sort | DCG sort, #one | DCG sort, #all | minimum element |
 |---|---|---|---|---|
-| 50,000 | 0.004 | 0.009 | 0.027 | 0.003 |
-| 100,000 | 0.008 | 0.016 | 0.068 | 0.007 |
-| 500,000 | 0.039 | 0.081 | 0.378 | 0.011 |
-| 1,000,000 | 0.000 | 0.127 | 0.757 | 0.005 |
+| 50,000 | 0.004 | 0.009 | 0.029 | 0.003 |
+| 100,000 | 0.015 | 0.008 | 0.050 | 0.001 |
+| 500,000 | 0.000 | 0.082 | 0.434 | 0.012 |
+| 1,000,000 | 0.005 | 0.124 | 0.867 | 0.005 |
 
 ### The code measured
 
