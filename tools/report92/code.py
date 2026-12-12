@@ -13,6 +13,7 @@ from listing import src, block, find, listing, E, COMMIT, MARKS
 MARKS["new92"] = ("new in report 92", "new92")
 MARKS["api"] = ("adapton_rs’s API", "api")
 MARKS["same"] = ("as in Fumola", "same")
+MARKS["plain"] = ("a baseline, no graph", "plain")
 def at(lines, pat, start=0): return find(lines, pat, start) + 1
 def anchored(h, aid): return h.replace('<div class="listing">', f'<div class="listing" id="{aid}">', 1)
 
@@ -63,6 +64,29 @@ out.append(anchored(listing(LT, lt, u0, u1, "rust", [
     (u0, u1, "same", "<b>reduceUp</b>, the minimum element’s reduction: each gap a thunk named by its symbol, its arguments the gap and the two functions (function pointers, compared by address)."),
 ], "reduceUp"), "reduce-up"))
 
+p0, _ = block(bench, r"^fn merge_into\("); _, p1 = block(bench, r"^fn plain_sort\(")
+out.append(anchored(listing(BENCH, bench, p0, p1, "rust", [
+    (p0, at(bench, r"^fn plain_sort\(") - 1, "plain", "The merge of two sorted vectors into a new one."),
+    (at(bench, r"^fn plain_sort\("), p1, "plain", "<b>The array plain sort</b>: a top-down merge sort over a vector, the whole output, from scratch, no graph and no chunks. Every table’s “plain sort”, overhead and crossover is against this."),
+], "The array plain sort"), "plain-sort"))
+
+q0, q1 = block(bench, r"^fn plain_tree_sort\(")
+out.append(anchored(listing(BENCH, bench, q0, q1, "rust", [
+    (q0, q1, "plain", "<b>The tree plain sort</b>: the DCG’s algorithm, eagerly, with no thunks: the same chunks, the same balanced cut, each leaf sorted, the sides merged whole."),
+], "The tree plain sort"), "tree-plain-sort"))
+
+z0 = at(bench, r"^type LList"); _, z1 = block(bench, r"^fn lazy_prefix\(")
+out.append(anchored(listing(BENCH, bench, z0, z1, "rust", [
+    (z0, at(bench, r"^fn lazy_run\(") - 1, "plain", "<b>A call-by-need thunk</b> with no graph: a closure run at most once, its result kept."),
+    (at(bench, r"^fn lazy_run\("), at(bench, r"^fn lazy_prefix\(") - 1, "plain", "<b>The lazy plain sort</b> (^ticket(1034)): the DCG’s algorithm, the leaves sorted as the run is built and each merge’s rest a lazy cell, from scratch."),
+    (at(bench, r"^fn lazy_prefix\("), z1, "plain", "It stops where the DCG’s demanded tree stops: after the first chunk, before the first chunk past the first above the demand’s level, or at the end."),
+], "The lazy plain sort, to the demanded prefix"), "lazy-plain-sort"))
+
+n0, _ = block(bench, r"^fn plain_min\("); _, n1 = block(bench, r"^fn plain_reduce\(")
+out.append(anchored(listing(BENCH, bench, n0, n1, "rust", [
+    (n0, n1, "plain", "<b>The plain ways to the minimum element</b>: a scan of the vector, and the plain tree reduction, reduceUp’s tree of chunks with no thunks."),
+], "The plain minimum element"), "plain-min"))
+
 f0 = at(bench, r"// the first run with a DCG"); f1 = at(bench, r"let build = us\(tb\);")
 out.append(anchored(listing(BENCH, bench, f0, f1, "rust", [
     (f0, f1, "timed", "<b>The first run with a DCG</b>, as report 92’s Fumola bench times it: the input chunked, the list, the sort, the demanded tree forced; then checked against the array plain sort."),
@@ -71,13 +95,14 @@ out.append(anchored(listing(BENCH, bench, f0, f1, "rust", [
 TITLE = "Report 92 in Rust: the code measured"
 PAGE_CSS = style.PAGE_CSS + """
   .seg.new92 { border-left-color: #9b59d0; } .chip.new92 { border-color: #9b59d0; }
+  .seg.plain { border-left-color: #c2410c; } .chip.plain { border-color: #c2410c; }
   .seg.api { border-left-color: #0f766e; } .chip.api { border-color: #0f766e; }
 """
 body = f"""<body><main>
 <p><a href="./">← This machine’s figures</a> · <a href="https://matthewhammer.org/hazel/reports/092/">Hazel report 92</a></p>
 <h1>{TITLE}</h1>
 <p class="sub">The Rust that <code>tools/report92/run.py</code> measured, at <a href="https://github.com/Adapton/adapton-rs/tree/{COMMIT}"><code>{COMMIT[:10]}</code></a>, each piece beside its Fumola original.</p>
-<p class="legend">In the margin: <span><span class="chip api">adapton_rs’s API</span></span><span><span class="chip same">as in Fumola</span></span><span><span class="chip new92">new in report 92</span></span><span><span class="chip timed">the clock</span></span></p>
+<p class="legend">In the margin: <span><span class="chip api">adapton_rs’s API</span></span><span><span class="chip same">as in Fumola</span></span><span><span class="chip new92">new in report 92</span></span><span><span class="chip plain">a baseline, no graph</span></span><span><span class="chip timed">the clock</span></span></p>
 {"".join(out)}
 <p class="note">Made by <code>tools/report92/code.py</code>; each listing cut with <code>git show</code> at the commit above.</p>
 </main></body></html>

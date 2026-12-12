@@ -8,11 +8,13 @@
 //!
 //! Every repair is checked, after its clock stops, against a sort from scratch of the edited input.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use adapton_rs::level_tree::{self as lt, ChunkList, Demand, InChunk};
 use adapton_rs::list::{self, List};
-use adapton_rs::{cell, force, get, graph_size, reset, reset_stats, scratch, stats, sym, thunk, within_space, Cell, Symbol, Thunk};
+use adapton_rs::{cell, LEVEL_UNIT, force, get, graph_size, reset, reset_stats, scratch, stats, sym, thunk, within_space, Cell, Symbol, Thunk};
 
 fn nat_le(a: &u64, b: &u64) -> bool {
     a <= b
@@ -112,6 +114,122 @@ fn plain_tree_sort(cs: &[(Symbol, InChunk<u64>)]) -> Vec<u64> {
         merge_into(&run(cs, start, best), &run(cs, start + best, n - best))
     }
     run(cs, 0, cs.len())
+}
+
+// ---- the lazy plain sort (^ticket(1034), Astra's 2 x 2: demand-driven, from scratch): the same balanced chunked merge
+// sort, its leaves sorted when the run is built and each merge's rest a call-by-need thunk, as the DCG's, but with no
+// graph: plain closures, each run at most once. It stops where the DCG's demanded tree stops: after the first chunk
+// (#one), before the first chunk past the first whose name is above the demand's level, or at the end (#all).
+
+type LList = Option<Rc<LCell>>;
+struct LCell {
+    chunk: Vec<(u64, Symbol)>,
+    next: Lazy,
+}
+enum LazyState {
+    Done(LList),
+    Todo(Box<dyn FnOnce() -> LList>),
+    Busy,
+}
+#[derive(Clone)]
+struct Lazy(Rc<RefCell<LazyState>>);
+impl Lazy {
+    fn new(f: impl FnOnce() -> LList + 'static) -> Lazy {
+        Lazy(Rc::new(RefCell::new(LazyState::Todo(Box::new(f)))))
+    }
+    fn done(v: LList) -> Lazy {
+        Lazy(Rc::new(RefCell::new(LazyState::Done(v))))
+    }
+    fn force(&self) -> LList {
+        let st = std::mem::replace(&mut *self.0.borrow_mut(), LazyState::Busy);
+        let v = match st {
+            LazyState::Done(v) => v,
+            LazyState::Todo(f) => f(),
+            LazyState::Busy => panic!("a lazy cell forced inside itself"),
+        };
+        *self.0.borrow_mut() = LazyState::Done(v.clone());
+        v
+    }
+}
+fn lazy_run(cs: &Rc<Vec<(Symbol, InChunk<u64>)>>, start: usize, n: usize, k: u64) -> LList {
+    if n == 0 {
+        return None;
+    }
+    if n == 1 {
+        let c = &cs[start].1;
+        if c.is_empty() {
+            return None;
+        }
+        let mut v: Vec<(u64, Symbol)> = c.iter().map(|(s, x)| (*x, s.clone())).collect();
+        v.sort_by_key(|e| e.0);
+        return Some(Rc::new(LCell { chunk: v, next: Lazy::done(None) }));
+    }
+    let t = n / 3;
+    let lo = if t < 1 { 1 } else { t };
+    let hi = if t < 1 { n - 1 } else { n - t };
+    let (mut best, mut best_level, mut found) = (lo, 0, false);
+    for i in lo..=hi {
+        let l = cs[start + i].0.level();
+        if !found || l >= best_level {
+            best = i;
+            best_level = l;
+            found = true;
+        }
+    }
+    let left = lazy_run(cs, start, best, k);
+    let right = lazy_run(cs, start + best, n - best, k);
+    lazy_merge(left, 0, right, 0, k)
+}
+fn lazy_merge(mut xc: LList, mut i: usize, mut yc: LList, mut j: usize, k: u64) -> LList {
+    let mut acc: Vec<(u64, Symbol)> = Vec::new();
+    loop {
+        let take_x = match (&xc, &yc) {
+            (None, None) => return if acc.is_empty() { None } else { Some(Rc::new(LCell { chunk: acc, next: Lazy::done(None) })) },
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (Some(x), Some(y)) => x.chunk[i].0 <= y.chunk[j].0,
+        };
+        let e = if take_x { xc.as_ref().unwrap().chunk[i].clone() } else { yc.as_ref().unwrap().chunk[j].clone() };
+        if !acc.is_empty() && e.1.level() >= k * LEVEL_UNIT {
+            let next = Lazy::new(move || lazy_merge(xc, i, yc, j, k));
+            return Some(Rc::new(LCell { chunk: acc, next }));
+        }
+        acc.push(e);
+        if take_x {
+            let c = xc.clone().unwrap();
+            if i + 1 < c.chunk.len() {
+                i += 1;
+            } else {
+                xc = c.next.force();
+                i = 0;
+            }
+        } else {
+            let c = yc.clone().unwrap();
+            if j + 1 < c.chunk.len() {
+                j += 1;
+            } else {
+                yc = c.next.force();
+                j = 0;
+            }
+        }
+    }
+}
+/// the demanded prefix's values, from scratch, lazily
+fn lazy_prefix(cs: &[(Symbol, InChunk<u64>)], k: u64, d: Demand, total: u64) -> Vec<u64> {
+    let cs = Rc::new(cs.to_vec());
+    let mut cur = lazy_run(&cs, 0, cs.len(), k);
+    let bound = lt::demand_level(d, total, k).map(|l| (l + 1) * LEVEL_UNIT - 1);
+    let mut out = Vec::new();
+    let mut first = true;
+    while let Some(c) = cur {
+        if !first && (d == Demand::One || bound.is_some_and(|b| c.chunk[0].1.level() > b)) {
+            break;
+        }
+        first = false;
+        out.extend(c.chunk.iter().map(|(x, _)| *x));
+        cur = c.next.force();
+    }
+    out
 }
 
 // ---- the DCG program
@@ -216,6 +334,14 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
     let tp = Instant::now();
     let plain_sorted = plain_sort(&st.raw_vals);
     let plain = us(tp);
+    // (^ticket(1034)) the lazy plain sort, to the same demanded prefix, from scratch
+    let (plazy, lazy_out) = if min {
+        (0, Vec::new())
+    } else {
+        let tl = Instant::now();
+        let v = lazy_prefix(&st.chunks, k, parse_demand(demand), st.chunks.len() as u64);
+        (us(tl), v)
+    };
     // the first run with a DCG
     let tb = Instant::now();
     let chunks = lt::chunk_input(&lt::sticky_input(&st.raw), st.k);
@@ -233,7 +359,7 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
         let t0 = force(&out_tree);
         let _ = us(tb);
         let out0 = lt::chunk_tree_vals(&t0);
-        let ok0 = !out0.is_empty() && out0[..] == plain_sorted[..out0.len()] && pts == plain_sorted;
+        let ok0 = !out0.is_empty() && out0[..] == plain_sorted[..out0.len()] && pts == plain_sorted && lazy_out == out0;
         (out0.len(), ok0)
     };
     let build = us(tb);
@@ -290,7 +416,7 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
     let dem = if min { String::new() } else { format!("\"frac\": \"{}\", ", demand) };
     let sticky = if sticky_above != 3 { format!("\"sticky_above\": {}, ", sticky_above) } else { String::new() };
     format!(
-        "{{\"n\": {n}, \"K\": {k}, \"mode\": \"native\", \"round\": {round}, \"cmp\": \"nat\", \"shape\": \"balanced\", {dem}{mode}{sticky}\"ok\": {ok}, \"exit\": 0, \"wrong\": {wrong}, \"wall_s\": {wall:.2}, \"rss_kb\": {rss0}, \"dlevel\": {dlevel}, \"delems\": {delems}, \"chunks\": {chunks}, \"cells\": 0, \"nodes\": {nodes}, \"plain\": {plain}, \"pmin\": {pmin}, \"ptmin\": {ptmin}, \"ptsort\": {ptsort}, \"native\": 0, \"build\": {build}, \"leaves\": {l}, \"depth\": {d}, \"root_left\": {r}, \"repair_us\": [{rep}], \"stream_us\": [{rep}], \"counts\": [{cnt}], \"err\": \"\"}}",
+        "{{\"n\": {n}, \"K\": {k}, \"mode\": \"native\", \"round\": {round}, \"cmp\": \"nat\", \"shape\": \"balanced\", {dem}{mode}{sticky}\"ok\": {ok}, \"exit\": 0, \"wrong\": {wrong}, \"wall_s\": {wall:.2}, \"rss_kb\": {rss0}, \"dlevel\": {dlevel}, \"delems\": {delems}, \"chunks\": {chunks}, \"cells\": 0, \"nodes\": {nodes}, \"plain\": {plain}, \"pmin\": {pmin}, \"ptmin\": {ptmin}, \"ptsort\": {ptsort}, \"plazy\": {plazy}, \"native\": 0, \"build\": {build}, \"leaves\": {l}, \"depth\": {d}, \"root_left\": {r}, \"repair_us\": [{rep}], \"stream_us\": [{rep}], \"counts\": [{cnt}], \"err\": \"\"}}",
         wall = wall.elapsed().as_secs_f64(),
         chunks = total,
         l = shape.0,
