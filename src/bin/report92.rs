@@ -431,6 +431,11 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
     let wall = Instant::now();
     let st = setup(n, k, sticky_above);
     let mut edits: Vec<String> = Vec::new();
+    // (^ticket(1048): every kept edit checked, after its clock stops and its memory is read, against the sort of what
+    // remains, kept as a sorted vector with each removed value taken out)
+    let mut want: Vec<u64> = st.raw_vals.clone();
+    want.sort();
+    let mut wrong = false;
     let (plain, build, nodes, rss0);
     if arm == "plain" {
         let tp = Instant::now();
@@ -451,6 +456,11 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
             last = plain_sort(&vals);
             let t = us(t0);
             edits.push(format!("[{}, {}, {}]", t, last.len(), rss_kb()));
+            // (checked after the clock and the memory reading) the sort of what remains
+            want_remove(&mut want, st.raw[p].1);
+            if last != want {
+                wrong = true;
+            }
         }
     } else {
         plain = 0;
@@ -458,20 +468,22 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
         let chunks = lt::chunk_input(&lt::sticky_input(&st.raw), k);
         let total = chunks.len() as u64;
         let head = within_space(&sym!(inputList), || cell(sym!(inputHead), list::from_iter(chunks)));
-        let out: Box<dyn Fn()> = if arm == "least" {
+        // (the closure's result is what is checked: the minimum, or the demanded prefix's values)
+        let least = arm == "least";
+        let out: Box<dyn Fn() -> Vec<u64>> = if least {
             let tree = thunk(sym!(LevelTreeFromList), tree_body, head.clone());
             let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).and_then(|t| min_body(&t)), tree);
-            Box::new(move || {
-                let _ = force(&min_t);
-            })
+            Box::new(move || force(&min_t).into_iter().collect())
         } else {
             let sorted = within_space(&sym!(mergeSort), || lt::balanced_chunk_sort_by(&head, k, nat_le));
             let out_tree = thunk(sym!(OutTree), out_tree_body, (sorted, arm.to_string(), total, k));
-            Box::new(move || {
-                let _ = force(&out_tree);
-            })
+            Box::new(move || lt::chunk_tree_vals(&force(&out_tree)))
         };
-        out();
+        let good = |got: &[u64], want: &[u64]| if least { got.first() == want.first() } else { !got.is_empty() && got.len() <= want.len() && got[..] == want[..got.len()] };
+        let first = out();
+        if !good(&first, &want) {
+            wrong = true;
+        }
         build = us(tb);
         nodes = graph_size().nodes;
         rss0 = rss_kb();
@@ -479,9 +491,13 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
             let s = lt::sticky_symbol(&st.raw[p].0);
             let t0 = Instant::now();
             lt::chunk_remove(&head, &s);
-            out();
+            let got = out();
             let t = us(t0);
             edits.push(format!("[{}, {}, {}]", t, graph_size().nodes, rss_kb()));
+            want_remove(&mut want, st.raw[p].1);
+            if !good(&got, &want) {
+                wrong = true;
+            }
         }
     }
     let name = match arm {
@@ -493,10 +509,18 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
         a => a.to_string(),
     };
     format!(
-        "{{\"arm\": \"{name}\", \"K\": {k}, \"round\": {round}, \"ok\": true, \"exit\": 0, \"wall_s\": {w:.1}, \"peak_kb\": null, \"chunks\": 0, \"nodes\": {nodes}, \"plain\": {plain}, \"build\": {build}, \"rss0\": {rss0}, \"edits\": [{e}], \"err\": \"\"}}",
+        "{{\"arm\": \"{name}\", \"K\": {k}, \"round\": {round}, \"ok\": {ok}, \"wrong\": {wrong}, \"exit\": 0, \"wall_s\": {w:.1}, \"peak_kb\": null, \"chunks\": 0, \"nodes\": {nodes}, \"plain\": {plain}, \"build\": {build}, \"rss0\": {rss0}, \"edits\": [{e}], \"err\": \"\"}}",
         w = wall.elapsed().as_secs_f64(),
-        e = edits.join(", ")
+        e = edits.join(", "),
+        ok = !wrong
     )
+}
+
+/// one occurrence of `x` out of the sorted vector `v`
+fn want_remove(v: &mut Vec<u64>, x: u64) {
+    if let Ok(i) = v.binary_search(&x) {
+        v.remove(i);
+    }
 }
 
 fn positions(arg: &str) -> Vec<usize> {
