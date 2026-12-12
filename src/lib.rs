@@ -658,7 +658,7 @@ mod tests {
         let y = within_space(&sym!(right), || cell(sym!(x), 2u64));
         assert_ne!(x, y);
         assert_eq!(get(&x) + get(&y), 3);
-        assert_eq!(x.name().to_string(), "`left(`x)");
+        assert_eq!(x.name().to_string(), "left(x)");
     }
 
     #[test]

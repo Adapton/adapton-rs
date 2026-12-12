@@ -31,31 +31,27 @@ pub enum Kind {
     Call(Symbol, Symbol),
 }
 
-// FNV-1a over a tag and the parts, stable across runs and platforms (a symbol's level must not change between runs)
-fn fnv(bytes: &[u8], mut h: u64) -> u64 {
-    for b in bytes {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
+// (as Fumola's Symbol::portable_hash: `DefaultHasher` over the symbol's one-line printed form, "3", "x", "a(b)", so a
+// symbol here has exactly the level the same symbol has in Fumola, and a level tree here exactly Fumola's shape. The
+// printed form is streamed into the hasher as the tree is walked, never built: hashing is over the byte stream)
+fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
+    match kind {
+        Kind::Nat(n) => h.write(n.to_string().as_bytes()),
+        Kind::Text(t) => h.write(t.as_bytes()),
+        Kind::Call(a, b) => {
+            stream(&a.0.kind, h);
+            h.write(b"(");
+            stream(&b.0.kind, h);
+            h.write(b")");
+        }
     }
-    h
-}
-const FNV0: u64 = 0xcbf29ce484222325;
-fn mix(h: u64) -> u64 {
-    // (a final avalanche, so that every 16-bit field of the hash is near uniform, which the level's samples need)
-    let mut z = h.wrapping_add(0x9e3779b97f4a7c15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-    z ^ (z >> 31)
 }
 
 impl Symbol {
     fn new(kind: Kind) -> Symbol {
-        let raw = match &kind {
-            Kind::Nat(n) => fnv(&n.to_le_bytes(), fnv(b"N", FNV0)),
-            Kind::Text(t) => fnv(t.as_bytes(), fnv(b"T", FNV0)),
-            Kind::Call(a, b) => fnv(&b.0.hash.to_le_bytes(), fnv(&a.0.hash.to_le_bytes(), fnv(b"C", FNV0))),
-        };
-        Symbol(Rc::new(Node { kind, hash: mix(raw) }))
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        stream(&kind, &mut h);
+        Symbol(Rc::new(Node { kind, hash: h.finish() }))
     }
     /// A natural number as a symbol (Fumola: `3`).
     pub fn nat(n: u64) -> Symbol {
@@ -77,7 +73,7 @@ impl Symbol {
     pub fn kind(&self) -> &Kind {
         &self.0.kind
     }
-    /// The symbol's hash: stable across runs and platforms.
+    /// The symbol's hash, Fumola's `portable_hash`: `DefaultHasher` over its printed form (`3`, `x`, `a(b)`).
     pub fn hash64(&self) -> u64 {
         self.0.hash
     }
@@ -133,7 +129,7 @@ impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0.kind {
             Kind::Nat(n) => write!(f, "{}", n),
-            Kind::Text(t) => write!(f, "`{}", t),
+            Kind::Text(t) => write!(f, "{}", t),
             Kind::Call(a, b) => write!(f, "{}({})", a, b),
         }
     }
@@ -179,7 +175,7 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a.hash64(), b.hash64());
         assert_eq!(a.level(), b.level());
-        assert_eq!(format!("{}", a), "`x(3)");
+        assert_eq!(format!("{}", a), "x(3)");
     }
     #[test]
     fn levels_are_geometric() {
