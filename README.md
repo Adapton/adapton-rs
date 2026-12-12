@@ -53,6 +53,213 @@ python3 tools/report92/run.py            # report 92's sizes
 
 [Hazel report 93](https://matthewhammer.org/hazel/reports/093/) sets the two languages side by side.
 
+## Hazel report 94: report 92 in Rust, 50,000 to 1,000,000 elements
+
+[Hazel report 94](https://matthewhammer.org/hazel/reports/094/) runs report 92's study on this crate: a chunked merge sort whose output is a lazy stream of
+sorted chunks, a **demand** that says how much of that stream a program needs (`#one`, the first chunk; `#fraction` f;
+`#all`), and one removal from the input as each edit. K, the chunk level (chunks of about 2<sup>K</sup> elements), is
+tuned for Rust at each size. Every ratio is Rust against Rust: the same program with the graph against the same program
+without it. Every repair is checked against a sort from scratch, outside the clock.
+
+- **The DCG pays for itself within about three edits at every size.** For the first chunk it pays within the first
+  edit (0.3 to 0.6 edits against the array plain sort); for the whole output after 1.6 to 2.7.
+- **The best K rises with the input:** 10 at 50,000 and 100,000, 12 at 500,000 and 1,000,000.
+- **Laziness and reuse, apart** (the 2 × 2): against a lazy sort from scratch that stops at the same prefix, the first
+  chunk pays after 1.2 to 1.9 edits; a repair costs 5 to 15 times less than that lazy sort for the first chunk, and up
+  to 32 times less for the whole output. Reuse grows with the input.
+- **The minimum element never pays against a plain scan** in Rust: a scan costs less than one repair.
+- **Memory over kept edits grows with the input** for the whole output (0.03 MB an edit at 50,000, 0.76 at
+  1,000,000); what holds it is not yet measured.
+
+### Crossover plots
+
+Total time against edits, one line per demand: each solid line is the first run with a DCG and then one repair per
+edit; the dashed line sorts again from scratch after every edit. Where a solid line crosses the dashed one is that
+demand's crossover. At each size's fastest-repairing K:
+
+| 50,000 elements, K = 10 | 100,000 elements, K = 10 |
+|---|---|
+| ![50,000 elements, K = 10](docs/report94/figure-2.svg) | ![100,000 elements, K = 10](docs/report94/figure-4.svg) |
+| **500,000 elements, K = 12** | **1,000,000 elements, K = 12** |
+| ![500,000 elements, K = 12](docs/report94/figure-6.svg) | ![1,000,000 elements, K = 12](docs/report94/figure-8.svg) |
+
+<details><summary>At each size's soonest-crossing K (12, 14, 16, 14)</summary>
+
+| 50,000 elements, K = 12 | 100,000 elements, K = 14 |
+|---|---|
+| ![50,000 elements, K = 12](docs/report94/figure-3.svg) | ![100,000 elements, K = 14](docs/report94/figure-5.svg) |
+| **500,000 elements, K = 16** | **1,000,000 elements, K = 14** |
+| ![500,000 elements, K = 16](docs/report94/figure-7.svg) | ![1,000,000 elements, K = 14](docs/report94/figure-9.svg) |
+
+</details>
+
+Every size at its two tuned levels: overhead is the first run with a DCG ÷ the array plain sort; the crossover is the
+edits after which the first run plus a repair per edit costs less than a plain sort per edit.
+
+| elements | K | chunks | plain sort | overhead, #one | overhead, #all | repair, #one | repair, #all | crossover, #one | crossover, #all |
+|---|---|---|---|---|---|---|---|---|---|
+| 50,000 | 10 | 54 | 5.1 ms | 1.33 | 2.64 | 566 µs | 820 µs | 0.37 | 1.96 |
+| 50,000 | 12 | 14 | 5.1 ms | 1.13 | 1.73 | 860 µs | 1.3 ms | 0.16 | 0.99 |
+| 100,000 | 10 | 115 | 10.5 ms | 1.28 | 3.13 | 736 µs | 1.4 ms | 0.31 | 2.47 |
+| 100,000 | 14 | 10 | 10.5 ms | 1.23 | 1.79 | 2.9 ms | 4.5 ms | 0.31 | 1.38 |
+| 500,000 | 12 | 115 | 43.8 ms | 1.51 | 3.51 | 2.3 ms | 5.6 ms | 0.54 | 2.89 |
+| 500,000 | 16 | 9 | 43.4 ms | 1.65 | 2.52 | 16.7 ms | 24.7 ms | 1.06 | 3.68 |
+| 1,000,000 | 12 | 238 | 121 ms | 1.36 | 3.44 | 5.1 ms | 8.7 ms | 0.38 | 2.63 |
+| 1,000,000 | 14 | 61 | 121 ms | 1.37 | 2.86 | 6.4 ms | 14.7 ms | 0.39 | 2.12 |
+
+How a repair and the plain sort grow with the input (log–log):
+
+![A repair and the plain sort against size](docs/report94/figure-10.svg)
+
+### Laziness and reuse, apart: the 2 × 2
+
+The plain sorts above make the whole output even when the DCG makes only a prefix. The **lazy plain sort** is the
+DCG's own algorithm with call-by-need cells and no graph, stopped at the demanded prefix. With it, laziness (A ÷ B),
+reuse (B ÷ D), and laziness inside repairs (C ÷ D) come apart, the algorithm, chunks and representation held fixed:
+
+| elements | K | demand | elements held | tree plain sort (values only) | A: lazy plain sort, whole output | B: lazy plain sort, this demand | C: repair, whole output | D: repair, this demand | laziness from scratch (A ÷ B) | reuse at this demand (B ÷ D) | laziness in repairs (C ÷ D) | crossover, the DCG against B (edits) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50,000 | 10 | #one | 478 | 5.6 ms | 5.3 ms | 2.7 ms | 820 µs | 566 µs | 2.0× | 4.8× | 1.5× | 1.89 |
+|  |  | #fraction 0.1 | 8,146 | 5.6 ms | 5.3 ms | 3.3 ms | 820 µs | 660 µs | 1.6× | 5.0× | 1.2× | 1.81 |
+|  |  | #all | 50,000 | 5.5 ms | 5.3 ms | 5.3 ms | 820 µs | 820 µs | 1.0× | 6.5× | 1.0× | 1.79 |
+| 100,000 | 10 | #one | 311 | 11.3 ms | 13.4 ms | 5.2 ms | 1.4 ms | 736 µs | 2.6× | 7.1× | 1.9× | 1.82 |
+|  |  | #fraction 0.1 | 17,958 | 11.3 ms | 13.4 ms | 7.3 ms | 1.4 ms | 814 µs | 1.8× | 8.9× | 1.8× | 1.40 |
+|  |  | #all | 100,000 | 11.2 ms | 13.4 ms | 13.4 ms | 1.4 ms | 1.4 ms | 1.0× | 9.4× | 1.0× | 1.61 |
+| 500,000 | 12 | #one | 405 | 46.6 ms | 100 ms | 30.9 ms | 5.6 ms | 2.3 ms | 3.2× | 13.5× | 2.4× | 1.23 |
+|  |  | #fraction 0.1 | 27,138 | 47.4 ms | 100 ms | 34.1 ms | 5.6 ms | 2.5 ms | 2.9× | 13.6× | 2.2× | 1.47 |
+|  |  | #all | 500,000 | 45.8 ms | 100 ms | 100 ms | 5.6 ms | 5.6 ms | 1.0× | 17.9× | 1.0× | 0.54 |
+| 1,000,000 | 12 | #one | 481 | 129 ms | 276 ms | 74.5 ms | 8.7 ms | 5.1 ms | 3.7× | 14.7× | 1.7× | 1.30 |
+|  |  | #fraction 0.1 | 1,000,000 | 130 ms | 276 ms | 284 ms | 8.7 ms | 8.5 ms | 1.0× | 33.3× | 1.0× | 0.52 |
+|  |  | #all | 1,000,000 | 129 ms | 276 ms | 276 ms | 8.7 ms | 8.7 ms | 1.0× | 31.9× | 1.0× | 0.52 |
+
+### Memory
+
+Resident memory over 100 kept removals (no scratch: each repair starts from the last), each approach its own
+process. At 50,000 elements:
+
+![Memory and total time over 100 kept edits](docs/report94/figure-12.svg)
+
+Growth in MB an edit, at each size's fastest-repairing K:
+
+| elements | array plain sort | DCG sort, #one | DCG sort, #all | minimum element |
+|---|---|---|---|---|
+| 50,000 | 0.004 | 0.009 | 0.027 | 0.003 |
+| 100,000 | 0.008 | 0.016 | 0.068 | 0.007 |
+| 500,000 | 0.039 | 0.081 | 0.378 | 0.011 |
+| 1,000,000 | 0.000 | 0.127 | 0.757 | 0.005 |
+
+### The code measured
+
+The [code page](https://matthewhammer.org/hazel/reports/094/code.html) has every piece with margin notes. The first run with a DCG, as the bench times it
+([`src/bin/report92.rs`](src/bin/report92.rs), [notes](https://matthewhammer.org/hazel/reports/094/code.html#bench)):
+
+```rust
+// the first run with a DCG
+let tb = Instant::now();
+let chunks = lt::chunk_input(&lt::sticky_input(&st.raw), st.k);
+let total = chunks.len() as u64;
+let dlevel = lt::demand_level(parse_demand(if min { "one" } else { demand }), total, k).unwrap_or(0);
+let head = within_space(&sym!(inputList), || cell(sym!(inputHead), list::from_iter(chunks)));
+let tree = thunk(sym!(LevelTreeFromList), tree_body, head.clone());
+let sorted = within_space(&sym!(mergeSort), || lt::balanced_chunk_sort_by(&head, k, nat_le));
+let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).and_then(|t| min_body(&t)), tree.clone());
+let out_tree = thunk(sym!(OutTree), out_tree_body, (sorted.clone(), demand.to_string(), total, k));
+let (delems, mut ok) = if min {
+    let m = force(&min_t);
+    (1, m == Some(pm) && ptm == Some(pm))
+} else {
+    let t0 = force(&out_tree);
+    let _ = us(tb);
+    let out0 = lt::chunk_tree_vals(&t0);
+    let ok0 = !out0.is_empty() && out0[..] == plain_sorted[..out0.len()] && pts == plain_sorted && lazy_out == out0;
+    (out0.len(), ok0)
+};
+let build = us(tb);
+```
+
+The demand and where its tree stops ([`src/level_tree.rs`](src/level_tree.rs), [notes](https://matthewhammer.org/hazel/reports/094/code.html#demand)):
+
+```rust
+/// How much of the sorted output a program asks for (Fumola: `Demand`), said as what it means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Demand {
+    /// the first chunk alone
+    One,
+    /// all of it
+    All,
+    /// about this fraction of the chunks
+    Fraction(f64),
+    /// about this many chunks
+    Count(u64),
+}
+
+/// The level tree over what a demand asks for (Fumola: `chunkStreamTreeDemand`): the first chunk alone, the whole
+/// stream, or the stream up to its first chunk above the demand's level. Where it stops depends only on the chunks'
+/// own symbols, so no step carries a count an edit could change.
+pub fn chunk_stream_tree_demand<X: Data>(c: &ChunkList<X>, d: Demand, total: u64, k: u64) -> Option<Tree<OutChunk<X>>> {
+    match d {
+        Demand::One => c.as_ref().map(|cl| out_leaf(&cl.name, &cl.chunk)),
+        _ => match demand_level(d, total, k) {
+            None => chunk_stream_tree(c),
+            Some(l) => chunk_stream_tree_up_to_level(c, (l + 1) * LEVEL_UNIT - 1),
+        },
+    }
+}
+```
+
+The array plain sort, the baseline every crossover above is against ([notes](https://matthewhammer.org/hazel/reports/094/code.html#plain-sort)):
+
+```rust
+fn merge_into(l: &[u64], r: &[u64]) -> Vec<u64> {
+    let mut acc = Vec::with_capacity(l.len() + r.len());
+    let (mut i, mut j) = (0, 0);
+    while i < l.len() && j < r.len() {
+        if l[i] <= r[j] {
+            acc.push(l[i]);
+            i += 1;
+        } else {
+            acc.push(r[j]);
+            j += 1;
+        }
+    }
+    acc.extend_from_slice(&l[i..]);
+    acc.extend_from_slice(&r[j..]);
+    acc
+}
+fn plain_sort(a: &[u64]) -> Vec<u64> {
+    if a.len() <= 1 {
+        return a.to_vec();
+    }
+    let (l, r) = a.split_at(a.len() / 2);
+    merge_into(&plain_sort(l), &plain_sort(r))
+}
+```
+
+The lazy plain sort's prefix, the 2 × 2's demand-driven baseline from scratch ([notes](https://matthewhammer.org/hazel/reports/094/code.html#lazy-plain-sort)):
+
+```rust
+/// the demanded prefix's values, from scratch, lazily
+fn lazy_prefix(cs: &[(Symbol, InChunk<u64>)], k: u64, d: Demand, total: u64) -> Vec<u64> {
+    let cs = Rc::new(cs.to_vec());
+    let mut cur = lazy_run(&cs, 0, cs.len(), k);
+    let bound = lt::demand_level(d, total, k).map(|l| (l + 1) * LEVEL_UNIT - 1);
+    let mut out = Vec::new();
+    let mut first = true;
+    while let Some(c) = cur {
+        if !first && (d == Demand::One || bound.is_some_and(|b| c.chunk[0].1.level() > b)) {
+            break;
+        }
+        first = false;
+        out.extend(c.chunk.iter().map(|(x, _)| *x));
+        cur = c.next.force();
+    }
+    out
+}
+```
+
+To measure it again: `python3 tools/report92/run.py --n 1000000 --ks 12,14 --mem-ks 12,14`, or the `report92.yml`
+workflow with the same inputs.
+
 ## License
 
 Apache-2.0, as Fumola.
