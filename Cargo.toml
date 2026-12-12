@@ -1,0 +1,19 @@
+[package]
+name = "adapton-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Adapton as a Rust library: named cells and thunks, demanded computation graphs, change propagation, with the patterns of Fumola's Adapton primitives"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Adapton/adapton-rs"
+readme = "README.md"
+keywords = ["incremental", "adapton", "memoization", "dcg"]
+categories = ["algorithms", "caching"]
+
+[lib]
+name = "adapton_rs"
+
+[dependencies]
+im-rc = "15.1"
+
+[profile.release]
+debug = 1
