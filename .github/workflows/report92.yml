@@ -4,6 +4,10 @@ name: Report 92 in Rust
 # ran on, so Hazel report 93 compares the two languages on the same hardware. Dispatch only.
 on:
   workflow_dispatch:
+    inputs:
+      n:
+        description: 'elements (report 92: 50000; report 93 also 100000)'
+        default: '50000'
 
 jobs:
   sweep:
@@ -16,8 +20,8 @@ jobs:
       - name: The sweeps, and the page
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)' || true
-          python3 tools/report92/run.py --out report92-out
+          python3 tools/report92/run.py --n ${{ inputs.n || 50000 }} --out report92-out
       - uses: actions/upload-artifact@v4
         with:
-          name: report92-rust
+          name: report92-rust-${{ inputs.n || 50000 }}
           path: report92-out
