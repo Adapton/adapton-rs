@@ -8,6 +8,15 @@ on:
       n:
         description: 'elements (report 92: 50000; report 93 also 100000)'
         default: '50000'
+      ks:
+        description: 'chunk levels for the demand sweep, comma separated (default 8,12)'
+        default: '8,12'
+      demands:
+        description: 'demands, space separated (default: report 92s six)'
+        default: 'one frac:0.02 frac:0.1 frac:0.25 frac:0.5 all'
+      skip:
+        description: 'sweeps to skip: demand,min,mem'
+        default: ''
 
 jobs:
   sweep:
@@ -20,8 +29,8 @@ jobs:
       - name: The sweeps, and the page
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)' || true
-          python3 tools/report92/run.py --n ${{ inputs.n || 50000 }} --out report92-out
+          python3 tools/report92/run.py --n ${{ inputs.n || 50000 }} --ks '${{ inputs.ks || '8,12' }}' --demands '${{ inputs.demands || 'one frac:0.02 frac:0.1 frac:0.25 frac:0.5 all' }}' --skip '${{ inputs.skip }}' --out report92-out
       - uses: actions/upload-artifact@v4
         with:
-          name: report92-rust-${{ inputs.n || 50000 }}
+          name: report92-rust-${{ inputs.n || 50000 }}-k${{ inputs.ks || '8,12' }}
           path: report92-out
