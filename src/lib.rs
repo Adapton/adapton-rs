@@ -310,6 +310,13 @@ impl Engine {
         self.edges.insert(id, Edge { source, target, action, signaled: false });
         id
     }
+    /// whether the thunk under `id` has a signaled edge in its trace
+    fn thunk_dirty(&self, id: &Symbol) -> bool {
+        match self.nodes.get(id) {
+            Some(Node::Thunk(t)) => t.trace.iter().any(|x| self.edges.get(x).is_some_and(|e| e.signaled)),
+            _ => false,
+        }
+    }
     fn remove_edge(&mut self, id: EdgeId) {
         if let Some(edge) = self.edges.remove(&id) {
             if let Some(set) = self.readers.get_mut(&edge.target) {
@@ -541,9 +548,13 @@ pub fn force<T: Data>(t: &Thunk<T>) -> T {
     let eid = with(|e| e.new_edge(t.name.clone(), Action::Force(None)));
     let v = compute(&t.name);
     with(|e| {
+        // (^ticket(1048), as Fumola's force_end) a thunk dirtied while it ran -- a later re-evaluation re-allocated a
+        // name it had already used -- ends with a signaled edge in its trace; its demand edge stays signaled, so its
+        // forcer does not take the value as aligned (Nominal Adapton's all-clean-out)
+        let dirty = e.thunk_dirty(&t.name);
         if let Some(edge) = e.edges.get_mut(&eid) {
             edge.action = Action::Force(Some(v.clone()));
-            edge.signaled = false;
+            edge.signaled = dirty;
         }
     });
     stat(|s| s.forces += 1);
@@ -698,6 +709,18 @@ fn compute(id: &Symbol) -> Val {
 
 /// Algorithm 1's walk of a trace: true if every edge still holds (each marked one checked, in order, and realigned)
 fn clean(trace: &[EdgeId]) -> bool {
+    // (^ticket(1048)) Nominal Adapton's force needs all-clean-out at the end: a walk can be overtaken by a re-allocation
+    // further along it that signals an edge it already passed; then it walks again
+    loop {
+        if !clean_once(trace) {
+            return false;
+        }
+        if !with(|e| trace.iter().any(|id| e.edges.get(id).is_some_and(|x| x.signaled))) {
+            return true;
+        }
+    }
+}
+fn clean_once(trace: &[EdgeId]) -> bool {
     for id in trace {
         let edge = match with(|e| e.edges.get(id).cloned()) {
             Some(edge) => edge,
@@ -713,7 +736,8 @@ fn clean(trace: &[EdgeId]) -> bool {
             }),
             Action::Force(Some(seen)) => {
                 let exists = with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Thunk(_))));
-                exists && compute(&edge.target).eq_dyn(&**seen)
+                // (^ticket(1048)) realigned only if the target is itself all clean now
+                exists && compute(&edge.target).eq_dyn(&**seen) && !with(|e| e.thunk_dirty(&edge.target))
             }
             Action::Force(None) => false,
             // Nominal Adapton's consistent-action for an allocation: what it allocated is what the name holds now
