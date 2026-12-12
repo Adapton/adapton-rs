@@ -1,6 +1,6 @@
 [package]
 name = "adapton-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Adapton as a Rust library: named cells and thunks, demanded computation graphs, change propagation, with the patterns of Fumola's Adapton primitives"
 license = "Apache-2.0"
