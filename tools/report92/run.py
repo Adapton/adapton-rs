@@ -25,6 +25,7 @@ ap.add_argument("--demands", help="space separated (default: one frac:0.02 frac:
 ap.add_argument("--rounds", type=int)
 ap.add_argument("--count", type=int)
 ap.add_argument("--min-ks", default=None)
+ap.add_argument("--mem-ks", default="8,12", help="the memory sweep's two levels: the one most arms use, then the second #all's (report 92: 8,12)")
 ap.add_argument("--sticky-above", type=int, default=8, help="the sticky level above K (report 92: 8)")
 ap.add_argument("--skip", default="", help="demand,min,mem")
 ap.add_argument("--skip-build", action="store_true")
@@ -84,7 +85,8 @@ if not a.render_only:
         mat = "at:" + ",".join(map(str, sorted(random.Random(7).sample(range(1, N), MEM_COUNT))))
         with open(os.path.join(DATA, "report92-mem.jsonl"), "w") as f:
             for rnd in range(MEM_ROUNDS):
-                for arm, k in (("plain", 8), ("one", 8), ("frac:0.25", 8), ("all", 8), ("all", 12), ("least", 8)):
+                k1, k2 = (int(x) for x in a.mem_ks.split(","))
+                for arm, k in (("plain", k1), ("one", k1), ("frac:0.25", k1), ("all", k1), ("all", k2), ("least", k1)):
                     t = time.time(); f.write(bench("mem", arm, N, k, a.sticky_above, rnd, mat) + "\n"); f.flush()
                     say(f"memory: {arm}, K = {k}, round {rnd}: {time.time() - t:.1f} s")
 
