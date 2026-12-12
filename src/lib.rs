@@ -17,7 +17,7 @@
 //! | `` `name ``, `3`, `s(t)`, `` s-`tag `` | [`sym!`]`(name)`, [`Symbol::nat`]`(3)`, [`s.call(&t)`](Symbol::call), [`s.tag("tag")`](Symbol::tag) |
 //! | `name := value` (a cell) | [`cell`]`(name, value)` |
 //! | `@c` (read a cell) | [`get`]`(&c)` |
-//! | `c := value` (overwrite through a pointer) | [`set`]`(&c, value)` |
+//! | `c := value` (a put through a pointer) | [`put`]`(&c, value)` |
 //! | `name := thunk { body }` | [`thunk`]`(name, f, args)` |
 //! | `force t` | [`force`]`(&t)` |
 //! | `force (name := thunk { body })` | [`memo`]`(name, f, args)` |
@@ -44,7 +44,7 @@
 //! let c = cell(sym!(input), 21);
 //! let t = thunk(sym!(double), double, c.clone());
 //! assert_eq!(force(&t), 42);
-//! set(&c, 50);
+//! put(&c, 50);
 //! assert_eq!(force(&t), 100);   // repaired: the edge to `input` was marked when it changed
 //! assert_eq!(force(&t), 100);   // reused: nothing changed
 //! ```
@@ -102,7 +102,7 @@ impl<T: Data> DynVal for T {
         self
     }
     fn eq_dyn(&self, other: &dyn DynVal) -> bool {
-        other.any().downcast_ref::<T>().map_or(false, |o| o == self)
+        other.any().downcast_ref::<T>().is_some_and(|o| o == self)
     }
     fn debug(&self) -> String {
         format!("{:?}", self)
@@ -136,7 +136,7 @@ impl<A: Data, T: Data> Body for FnBody<A, T> {
         other
             .any()
             .downcast_ref::<FnBody<A, T>>()
-            .map_or(false, |o| (o.f as *const ()) == (self.f as *const ()) && o.args == self.args)
+            .is_some_and(|o| (o.f as *const ()) == (self.f as *const ()) && o.args == self.args)
     }
     fn any(&self) -> &dyn Any {
         self
@@ -356,8 +356,9 @@ pub fn cell<T: Data>(name: Symbol, value: T) -> Cell<T> {
     Cell { name: id, _t: PhantomData }
 }
 
-/// Overwrite a cell through its handle (Fumola: `c := value`, with `c` a pointer).
-pub fn set<T: Data>(c: &Cell<T>, value: T) {
+/// Put a new value in a cell through its handle (Fumola: `c := value`, with `c` a pointer): nothing changes if the
+/// value is equal to the one there; otherwise everything that read the cell is marked for repair.
+pub fn put<T: Data>(c: &Cell<T>, value: T) {
     with(|e| e.put(&c.name, Node::Cell(Rc::new(value))));
     stat(|s| s.puts += 1);
 }
@@ -624,7 +625,7 @@ mod tests {
         let d = thunk(sym!(double), twice, s.clone());
         assert_eq!(force(&d), 6);
         assert_eq!(stats().misses, 2);
-        set(&a, 10);
+        put(&a, 10);
         assert_eq!(force(&d), 24);
         assert_eq!(stats().reevaluations, 2);
         let before = stats();
@@ -635,7 +636,7 @@ mod tests {
     #[test]
     fn an_unchanged_result_stops_the_repair() {
         fn parity(c: &Cell<u64>) -> bool {
-            get(c) % 2 == 0
+            (get(c) & 1) == 0
         }
         fn say(t: &Thunk<bool>) -> String {
             if force(t) { "even".into() } else { "odd".into() }
@@ -646,7 +647,7 @@ mod tests {
         let p = thunk(sym!(parity), parity, c.clone());
         let s = thunk(sym!(say), say, p.clone());
         assert_eq!(force(&s), "even");
-        set(&c, 4);
+        put(&c, 4);
         assert_eq!(force(&s), "even");
         assert_eq!(stats().reevaluations, 1, "parity reran; say was reused, its input unchanged");
     }
@@ -665,7 +666,7 @@ mod tests {
     fn scratch_puts_the_graph_back() {
         reset();
         let c = cell(sym!(c), 1u64);
-        scratch(|| set(&c, 2));
+        scratch(|| put(&c, 2));
         assert_eq!(peek(&c), Some(1));
     }
 

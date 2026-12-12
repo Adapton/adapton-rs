@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-targets
+        env:
+          RUST_MIN_STACK: "268435456"
+      - run: cargo test --doc
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo doc --no-deps
+      - name: tools/report92/run.py --quick
+        run: python3 tools/report92/run.py --quick --out report92-quick
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report92-quick
+          path: report92-quick

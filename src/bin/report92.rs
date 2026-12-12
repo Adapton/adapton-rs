@@ -61,7 +61,7 @@ fn pure_tree(cs: &[(Symbol, InChunk<u64>)]) -> Pure {
     fn rec(cs: &[(Symbol, InChunk<u64>)], mut i: usize, mut left: Pure, parent: Option<u64>) -> (Pure, usize) {
         while i < cs.len() {
             let level = cs[i].0.level();
-            if parent.map_or(true, |p| level <= p) {
+            if parent.is_none_or(|p| level <= p) {
                 let (right, next) = rec(cs, i + 1, Pure::Element(cs[i].1.clone()), Some(level));
                 left = Pure::Binary(Box::new(left), Box::new(right));
                 i = next;
@@ -224,7 +224,7 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
     let head = within_space(&sym!(inputList), || cell(sym!(inputHead), list::from_iter(chunks)));
     let tree = thunk(sym!(LevelTreeFromList), tree_body, head.clone());
     let sorted = within_space(&sym!(mergeSort), || lt::balanced_chunk_sort_by(&head, k, nat_le));
-    let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).map(|t| min_body(&t)).flatten(), tree.clone());
+    let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).and_then(|t| min_body(&t)), tree.clone());
     let out_tree = thunk(sym!(OutTree), out_tree_body, (sorted.clone(), demand.to_string(), total, k));
     let (delems, mut ok) = if min {
         let m = force(&min_t);
@@ -286,7 +286,7 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
     let reps_v: Vec<Vec<u64>> = reps.iter().map(|r| r.trim_matches(|c| c == '[' || c == ']').split(", ").map(|x| x.parse().unwrap()).collect()).collect();
     let repair_us: Vec<String> = reps_v.iter().map(|x| x[0].to_string()).collect();
     let counts: Vec<String> = reps_v.iter().map(|x| format!("[{}, {}, {}, {}]", x[1], x[2], x[3], x[4])).collect();
-    let mode = format!("{}", if min { "\"min\": true, " } else { "" });
+    let mode = if min { "\"min\": true, " } else { "" };
     let dem = if min { String::new() } else { format!("\"frac\": \"{}\", ", demand) };
     let sticky = if sticky_above != 3 { format!("\"sticky_above\": {}, ", sticky_above) } else { String::new() };
     format!(
@@ -334,7 +334,7 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
         let head = within_space(&sym!(inputList), || cell(sym!(inputHead), list::from_iter(chunks)));
         let out: Box<dyn Fn()> = if arm == "least" {
             let tree = thunk(sym!(LevelTreeFromList), tree_body, head.clone());
-            let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).map(|t| min_body(&t)).flatten(), tree);
+            let min_t = thunk(sym!(MinTree), |t: &Thunk<Option<lt::Tree<InChunk<u64>>>>| force(t).and_then(|t| min_body(&t)), tree);
             Box::new(move || {
                 let _ = force(&min_t);
             })

@@ -51,7 +51,7 @@ pub fn clear_sticky_level() {
 }
 /// Whether `s` is at the sticky level or above (Fumola: `isSticky`).
 pub fn is_sticky(s: &Symbol) -> bool {
-    STICKY.with(|t| t.get()).map_or(false, |h| s.level() >= h)
+    STICKY.with(|t| t.get()).is_some_and(|h| s.level() >= h)
 }
 /// The symbol an element with sticky symbol `s` gets: the first of `s(1)`, `s(2)`, .. below the sticky level (Fumola:
 /// `stickySymbol`).
@@ -335,7 +335,7 @@ fn balanced_cut<X: Data>(next: &Cell<List<X>>, first: &Symbol, n: usize) -> (usi
         };
         if i >= lo {
             let l = d.symbol.level();
-            if best.as_ref().map_or(true, |b| l >= b.3) {
+            if best.as_ref().is_none_or(|b| l >= b.3) {
                 best = Some((i, cur.clone(), d.symbol.clone(), l));
             }
         }
@@ -498,7 +498,7 @@ pub fn chunk_remove<X: Data>(head: &Cell<List<InChunk<X>>>, s: &Symbol) {
                 list::remove(&ed);
             } else {
                 let symbol = rest[0].0.clone();
-                crate::set(&ed.cursor, Some(ListCell { element: Rc::new(rest), symbol, next: c.next.clone() }));
+                crate::put(&ed.cursor, Some(ListCell { element: Rc::new(rest), symbol, next: c.next.clone() }));
             }
             return;
         } else if c.element.iter().any(|(t, _)| t == s) {
@@ -522,6 +522,7 @@ mod tests {
         a <= b
     }
 
+    #[allow(clippy::type_complexity)]
     fn setup(n: u32, k: u64) -> (Vec<(Symbol, u64)>, Cell<List<InChunk<u64>>>, Thunk<ChunkList<u64>>) {
         reset();
         set_sticky_level(k + 8);

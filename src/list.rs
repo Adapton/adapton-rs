@@ -2,7 +2,7 @@
 //! rest of the list after it is named by that symbol, so an edit in one place leaves every other cell's name, and so
 //! everything computed from the cells unchanged, alone.
 
-use crate::{cell, get, set, Cell, Data, Symbol};
+use crate::{cell, get, put, Cell, Data, Symbol};
 
 /// A list: empty, or an element, its symbol, and the cell holding the rest (Fumola: `List<X>`).
 pub type List<X> = Option<ListCell<X>>;
@@ -69,23 +69,19 @@ pub fn previous<X: Data>(ed: &Editor<X>) -> Option<Editor<X>> {
 
 /// Replace the element at the cursor, keeping its symbol (Fumola: `List.Edit.replace`); `None` at the end.
 pub fn replace<X: Data>(ed: &Editor<X>, element: X) -> Option<()> {
-    get(&ed.cursor).map(|c| set(&ed.cursor, Some(ListCell { element, symbol: c.symbol, next: c.next })))
+    get(&ed.cursor).map(|c| put(&ed.cursor, Some(ListCell { element, symbol: c.symbol, next: c.next })))
 }
 
 /// Insert an element at the cursor, before what is there (Fumola: `List.Edit.insert`).
 pub fn insert<X: Data>(ed: &Editor<X>, symbol: Symbol, element: X) {
     let rest = get(&ed.cursor);
     let next = cell(symbol.clone(), rest);
-    set(&ed.cursor, Some(ListCell { element, symbol, next }));
+    put(&ed.cursor, Some(ListCell { element, symbol, next }));
 }
 
 /// Remove the element at the cursor, returning it (Fumola: `List.Edit.remove`); `None` at the end.
 pub fn remove<X: Data>(ed: &Editor<X>) -> Option<ListCell<X>> {
-    get(&ed.cursor).map(|c| {
-        let rest = get(&c.next);
-        set(&ed.cursor, rest);
-        c
-    })
+    get(&ed.cursor).inspect(|c| put(&ed.cursor, get(&c.next)))
 }
 
 /// The editor at the element with this symbol, searching from the cursor on (Fumola: `List.Edit.gotoSymbol`). O(n).
