@@ -80,19 +80,19 @@ Total time against edits, one line per demand: each solid line is the first run 
 edit; the dashed line sorts again from scratch after every edit. Where a solid line crosses the dashed one is that
 demand's crossover. At each size's fastest-repairing K:
 
-| 50,000 elements, K = 10 | 100,000 elements, K = 10 |
+| 50,000 elements, K = 10 | 100,000 elements, K = 12 |
 |---|---|
-| ![50,000 elements, K = 10](docs/report94/figure-2.svg) | ![100,000 elements, K = 10](docs/report94/figure-4.svg) |
+| ![50,000 elements, K = 10](docs/report94/figure-2.svg) | ![100,000 elements, K = 12](docs/report94/figure-4.svg) |
 | **500,000 elements, K = 12** | **1,000,000 elements, K = 12** |
 | ![500,000 elements, K = 12](docs/report94/figure-6.svg) | ![1,000,000 elements, K = 12](docs/report94/figure-8.svg) |
 
-<details><summary>At each size's soonest-crossing K (12, 14, 16, 14)</summary>
+<details><summary>At each size's soonest-crossing K (12, 14, 16, 16)</summary>
 
 | 50,000 elements, K = 12 | 100,000 elements, K = 14 |
 |---|---|
 | ![50,000 elements, K = 12](docs/report94/figure-3.svg) | ![100,000 elements, K = 14](docs/report94/figure-5.svg) |
-| **500,000 elements, K = 16** | **1,000,000 elements, K = 14** |
-| ![500,000 elements, K = 16](docs/report94/figure-7.svg) | ![1,000,000 elements, K = 14](docs/report94/figure-9.svg) |
+| **500,000 elements, K = 16** | **1,000,000 elements, K = 16** |
+| ![500,000 elements, K = 16](docs/report94/figure-7.svg) | ![1,000,000 elements, K = 16](docs/report94/figure-9.svg) |
 
 </details>
 
@@ -260,8 +260,31 @@ fn lazy_prefix(cs: &[(Symbol, InChunk<u64>)], k: u64, d: Demand, total: u64) -> 
 }
 ```
 
-To measure it again: `python3 tools/report92/run.py --n 1000000 --ks 12,14 --mem-ks 12,14`, or the `report92.yml`
-workflow with the same inputs.
+To measure it again at one size: `python3 tools/report92/run.py --n 1000000 --ks 12,16 --mem-ks 12,16`, or the
+`report92.yml` workflow with the same inputs. At every size, K tuned at each: `python3 tools/report94/run.py` (see
+[Measuring the reports again](#measuring-the-reports-again)).
+
+## Measuring the reports again
+
+Each report's measurements are scripts here, so they can be run again as the crate changes. Each makes the report's
+plots and tables (not its discussion) from what it measures, and checks every result against a sort from scratch.
+
+| report | script | what it runs |
+|---|---|---|
+| [92](https://matthewhammer.org/hazel/reports/092/), [93](https://matthewhammer.org/hazel/reports/093/) | [`tools/report92/run.py`](tools/report92/run.py) | report 92's demand, minimum-element and memory sweeps at one size |
+| [94](https://matthewhammer.org/hazel/reports/094/) | [`tools/report94/run.py`](tools/report94/run.py) | the same at several sizes, K tuned at each, and a page across the sizes |
+| [95](https://matthewhammer.org/hazel/reports/095/) | [`tools/report95/`](tools/report95) | the same lazy sort in [salsa](https://github.com/salsa-rs/salsa) beside adapton-rs (its own crate, adapton-rs by path) |
+
+On GitHub, [`ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
+
+- **correctness**: [`tools/correctness.py`](tools/correctness.py) runs report 92's and report 95's benches at small sizes, in
+  both of the crate's modes (performance, and history with `ADAPTON_HISTORY=1`), and fails on any result that differs from
+  a sort from scratch; with report 95's agreement tests and the search over small inputs that found 0.1.0's bug. Timings
+  are ignored here.
+- **reports**: each script above at a small size, so they keep working; the pages are the `reports-quick` artifact.
+
+[`reports.yml`](.github/workflows/reports.yml), dispatched by hand, runs the reports' own sizes and uploads each page and
+its data (`report92-rust-N`, `report94-out`, `report95-out`).
 
 ## License
 
