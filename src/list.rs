@@ -10,7 +10,9 @@ pub type List<X> = Option<ListCell<X>>;
 /// One element of a [`List`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ListCell<X> {
+    /// The element.
     pub element: X,
+    /// The element's symbol, which names the cell holding the rest of the list.
     pub symbol: Symbol,
     /// the rest of the list, in the cell named by this element's symbol
     pub next: Cell<List<X>>,
@@ -43,7 +45,9 @@ pub fn size<X: Data>(list: &List<X>) -> usize {
 /// before it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Editor<X> {
+    /// The cell at the cursor: the list from here on.
     pub cursor: Cell<List<X>>,
+    /// The cells before the cursor, the nearest last, for moving back.
     pub previous: Vec<Cell<List<X>>>,
 }
 
