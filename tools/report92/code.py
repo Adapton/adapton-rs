@@ -28,11 +28,11 @@ out.append(anchored(listing(LIB, lib, t0, t1, "rust", [
     (at(lib, r"^pub fn memo<"), t1, "api", "<code>memo</code> is Fumola’s <code>force (name := thunk { body })</code>, the form nearly every recursive step of the level tree takes."),
 ], "The API: thunk, force, memo"), "api"))
 
-c0, _ = block(lib, r"^fn compute\("); _, c1 = block(lib, r"^fn evaluate\(")
+c0, _ = block(lib, r"^fn force_named\("); _, c1 = block(lib, r"^fn evaluate\(")
 out.append(anchored(listing(LIB, lib, c0, c1, "rust", [
-    (c0, at(lib, r"^fn clean\(") - 1, "", "A force: a cached result is repaired, and reused if every input still holds; no result, or an input changed, and the body runs."),
-    (at(lib, r"^fn clean\("), at(lib, r"^fn evaluate\(") - 1, "", "<b>Algorithm 1’s walk of a trace</b>, as Fumola’s <code>repair</code>: unmarked edges are clean; a marked read compares the cell now with what was seen; a marked force repairs its target first, then compares results. The first edge that fails stops the walk."),
-    (at(lib, r"^fn evaluate\("), c1, "", "Running a body: the old trace leaves the graph first (Fumola’s performance-mode fix), the body runs in the space the thunk was made in, and the new trace and result are kept."),
+    (c0, at(lib, r"^fn repair\(") - 1, "", "<b>A force</b>, as Fumola’s <code>force_begin</code>: a cached result whose trace holds no signaled edge is the answer; one whose trace does is repaired first; no result, and the body runs. A repair forces an edge’s target on that edge’s behalf."),
+    (at(lib, r"^fn repair\("), at(lib, r"^fn evaluate\(") - 1, "", "<b>Algorithm 1’s repair</b>, as Fumola’s <code>repair_step</code> and <code>repair_resume</code>: each signaled edge checked in order (a read or an allocation against what the name holds now; a force by forcing its target and comparing results) and aligned again if it holds; a walk overtaken by a re-allocation walks again. One edge that does not hold: the old trace leaves the graph and a new version runs."),
+    (at(lib, r"^fn evaluate\("), c1, "", "<b>Running a body</b>, as Fumola’s cache miss and <code>force_end</code>: the body runs in the space the thunk was made in; its edges are its trace; at the end the result is cached and the demand edge completed (its action now the result, aligned, unless the trace ends with a signaled edge)."),
 ], "The engine: force, repair, evaluate"), "engine"))
 
 d0 = find(lt, r"^/// How much of the sorted output a program asks for") + 1

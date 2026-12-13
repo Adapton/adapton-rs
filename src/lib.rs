@@ -60,6 +60,13 @@
 //! the first that does not makes the thunk run again, its old trace removed. This is Fumola's *performance mode*:
 //! no history is kept, a node's older versions are not, and a replaced thunk's trace leaves the graph with it.
 //!
+//! **History mode** (`ADAPTON_HISTORY=1`, or [`set_history_mode`]) is Fumola's default mode: the graph keeps a replaced
+//! thunk's trace, as Fumola keeps every version; every top-level edge and allocation stays; a put that would use one
+//! name for two things within one evaluation panics (Nominal Adapton's double use); and the engine keeps a
+//! [`history()`] (module [`history`](mod@history)): every event, node version and edge, with Fumola's meta-times, node ids and edge
+//! ids, so that the same program logs the same history here as in Fumola (and in adapton-ml), up to how values and
+//! thunk bodies print. [`history::into_json`] writes it in the JSON Fumola's `IntoJSON` writes.
+//!
 //! The engine is per thread ([`reset`] starts it afresh). Everything is single-threaded, as Fumola's is.
 //!
 //! ## Collections
@@ -82,6 +89,7 @@ mod symbol;
 pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
 
 pub mod counters;
+pub mod history;
 pub mod level_tree;
 pub mod list;
 pub mod random;
@@ -124,6 +132,8 @@ trait Body {
     fn run(&self) -> Val;
     fn same(&self, other: &dyn Body) -> bool;
     fn any(&self) -> &dyn Any;
+    /// (history) the body as text: its arguments, as `Debug` prints them (a function pointer prints no name)
+    fn show(&self) -> String;
 }
 struct FnBody<A: Data, T: Data> {
     f: fn(&A) -> T,
@@ -142,20 +152,24 @@ impl<A: Data, T: Data> Body for FnBody<A, T> {
     fn any(&self) -> &dyn Any {
         self
     }
+    fn show(&self) -> String {
+        format!("{:?}", self.args)
+    }
 }
 
 // ---- the graph
 
 type EdgeId = u64;
+/// The first edge's id, as Fumola's.
+const FIRST_EDGE_ID: EdgeId = 1001;
 
 #[derive(Clone)]
 enum Action {
     /// a cell read, with the value seen
     Get(Val),
-    /// a thunk forced, with the result seen (`None` while the force is under way)
+    /// a thunk forced, with the result seen (`None` while the force is under way: Fumola's `ForceBegin`)
     Force(Option<Val>),
-    /// (history mode) an allocation: a put under this name, with what it put (Fumola's `Action::Put`). Never signaled
-    /// and never misaligned: an allocation is no observation of what the name later holds.
+    /// an allocation: a put under this name, with what it put (Fumola's `Action::Put`)
     Put(Alloc),
 }
 
@@ -179,20 +193,41 @@ impl Alloc {
             _ => false,
         }
     }
+    fn show(&self) -> String {
+        match self {
+            Alloc::Cell(v) => v.debug(),
+            Alloc::Thunk(b, _) => b.show(),
+        }
+    }
 }
 
-/// (history mode) on when ADAPTON_HISTORY=1, read once per thread
-fn history_on() -> bool {
-    thread_local!(static ON: bool = std::env::var("ADAPTON_HISTORY").is_ok_and(|v| v == "1"));
-    ON.with(|o| *o)
+thread_local! {
+    /// (history mode) set by `set_history_mode`; else ADAPTON_HISTORY=1 says, read once per thread
+    static HISTORY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+fn history_env() -> bool {
+    HISTORY.with(|h| match h.get() {
+        Some(on) => on,
+        None => {
+            let on = std::env::var("ADAPTON_HISTORY").is_ok_and(|v| v == "1");
+            h.set(Some(on));
+            on
+        }
+    })
 }
 
 #[derive(Clone)]
 struct Edge {
     /// the thunk whose trace this edge is in; `None` for the top level, outside every thunk
     source: Option<Symbol>,
+    /// (history) the meta-time of that thunk's version (0 for the top level)
+    source_meta: u64,
     target: Symbol,
+    /// (history) the meta-time of the access; for an allocation, of the version it made or matched
+    target_meta: u64,
     action: Action,
+    /// (history) when it began and ended: equal, but for a completed force
+    meta_times: (u64, u64),
     /// marked by a change upstream; cleared when a repair finds the value seen still holds
     signaled: bool,
 }
@@ -202,6 +237,8 @@ struct ThunkNode {
     body: Rc<dyn Body>,
     space: Option<Symbol>,
     result: Option<Val>,
+    /// (history) the meta-time the result was made at
+    result_meta: u64,
     trace: Rc<Vec<EdgeId>>,
 }
 
@@ -214,22 +251,51 @@ enum Node {
 #[derive(Clone)]
 struct Frame {
     node: Symbol,
+    /// (history) the meta-time of the version being evaluated
+    version: u64,
+    /// (history) the meta-time the evaluation began at
+    meta_begin: u64,
     trace: Vec<EdgeId>,
     saved_space: Option<Symbol>,
 }
 
 /// The engine's state; persistent maps, so that [`scratch`] can save and restore it in O(1).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Engine {
     nodes: HashMap<Symbol, Node>,
     edges: HashMap<EdgeId, Edge>,
     /// every edge that reads a node, in the order made (an ordered set: insert and remove O(log n))
     readers: HashMap<Symbol, OrdSet<EdgeId>>,
-    /// the top level's newest edge to each target: the only one that matters, nothing repairs the top level
+    /// (performance mode) the top level's newest edge to each target: the only one that matters
     top_edges: HashMap<Symbol, EdgeId>,
     next_edge: EdgeId,
     stack: Vec<Frame>,
     space: Option<Symbol>,
+    /// the meta-time: one more at each put, poke, get, force, end of an evaluation and re-evaluation, as Fumola's
+    meta: u64,
+    /// history mode, fixed at [`reset`]
+    history_on: bool,
+    /// (history) each name's newest version, by the meta-time it was made at
+    versions: HashMap<Symbol, u64>,
+    /// (history) the log
+    history: history::History,
+}
+impl Default for Engine {
+    fn default() -> Engine {
+        Engine {
+            nodes: HashMap::new(),
+            edges: HashMap::new(),
+            readers: HashMap::new(),
+            top_edges: HashMap::new(),
+            next_edge: FIRST_EDGE_ID,
+            stack: vec![],
+            space: None,
+            meta: 0,
+            history_on: history_env(),
+            versions: HashMap::new(),
+            history: history::History::default(),
+        }
+    }
 }
 
 thread_local! {
@@ -263,7 +329,7 @@ pub fn debug_recompute(name: &Symbol) -> Option<(String, String)> {
                 t.result = None;
             }
         });
-        evaluate(name).debug()
+        force_named(name, None).debug()
     });
     Some((cached, again))
 }
@@ -290,15 +356,81 @@ impl Engine {
             Some(space) => space.call(name),
         }
     }
-    fn new_edge(&mut self, target: Symbol, action: Action) -> EdgeId {
+
+    // ---- the history (each a no-op in performance mode)
+
+    fn ev(&mut self, event: history::Event) {
+        if self.history_on {
+            self.history.events.push_back(history::EventItem { meta_time: self.meta, event });
+        }
+    }
+    fn version(&self, name: &Symbol) -> u64 {
+        self.versions.get(name).copied().unwrap_or(0)
+    }
+    fn node_id(&self, name: &Symbol) -> history::NodeId {
+        history::NodeId { space: Some(name.clone()), meta_time: self.version(name) }
+    }
+    fn show_body(&self, name: &Symbol) -> String {
+        match self.nodes.get(name) {
+            Some(Node::Thunk(t)) => t.body.show(),
+            _ => String::new(),
+        }
+    }
+    fn edge_record(&self, e: &Edge) -> history::Edge {
+        let action = match &e.action {
+            Action::Get(v) => history::Action::Get { value: v.debug() },
+            Action::Force(None) => history::Action::ForceBegin { thunk: self.show_body(&e.target) },
+            Action::Force(Some(v)) => history::Action::Force { thunk: self.show_body(&e.target), value: v.debug() },
+            Action::Put(a) => history::Action::Put { value: a.show() },
+        };
+        history::Edge {
+            source: history::NodeId { space: e.source.clone(), meta_time: e.source_meta },
+            target: history::NodeId { space: Some(e.target.clone()), meta_time: e.target_meta },
+            action,
+            meta_times: e.meta_times,
+            status: if e.signaled { history::Align::Signaled } else { history::Align::Aligned },
+        }
+    }
+    fn log_edge(&mut self, id: EdgeId) {
+        if self.history_on {
+            if let Some(e) = self.edges.get(&id) {
+                let edge = self.edge_record(e);
+                self.history.edges.push_back(history::EdgeItem { meta_time: self.meta, edge_id: id, edge });
+            }
+        }
+    }
+    fn log_node(&mut self, name: &Symbol, version: u64) {
+        if self.history_on {
+            let node = match self.nodes.get(name) {
+                Some(Node::Cell(v)) => history::Node::NonThunk { value: v.debug() },
+                Some(Node::Thunk(t)) => history::Node::Thunk {
+                    body: t.body.show(),
+                    trace: t.trace.to_vec(),
+                    space: t.space.clone(),
+                    result: t.result.as_ref().map(|r| (t.result_meta, r.debug())),
+                },
+                None => return,
+            };
+            let node_id = history::NodeId { space: Some(name.clone()), meta_time: version };
+            self.history.nodes.push_back(history::NodeItem { meta_time: self.meta, node_id, node });
+        }
+    }
+
+    // ---- edges
+
+    /// a new edge from the running thunk (or the top level) to `target`, recorded in the history as made
+    fn new_edge(&mut self, target: Symbol, target_meta: u64, action: Action, meta_begin: Option<u64>) -> EdgeId {
         let id = self.next_edge;
         self.next_edge += 1;
-        let source = self.stack.last().map(|f| f.node.clone());
+        let (source, source_meta) = match self.stack.last() {
+            Some(f) => (Some(f.node.clone()), f.version),
+            None => (None, 0),
+        };
         match self.stack.last_mut() {
             Some(frame) => frame.trace.push(id),
             // (performance mode) the top level's newest edge to each target replaces the earlier ones; history mode keeps
             // them all, as Fumola's does
-            None if !history_on() => {
+            None if !self.history_on => {
                 if let Some(old) = self.top_edges.insert(target.clone(), id) {
                     self.remove_edge(old);
                 }
@@ -308,7 +440,9 @@ impl Engine {
         let mut set = self.readers.get(&target).cloned().unwrap_or_default();
         set.insert(id);
         self.readers.insert(target.clone(), set);
-        self.edges.insert(id, Edge { source, target, action, signaled: false });
+        let meta_times = (meta_begin.unwrap_or(self.meta), self.meta);
+        self.edges.insert(id, Edge { source, source_meta, target, target_meta, action, meta_times, signaled: false });
+        self.log_edge(id);
         id
     }
     /// whether the thunk under `id` has a signaled edge in its trace
@@ -318,25 +452,48 @@ impl Engine {
             _ => false,
         }
     }
+    /// an edge out of the live graph (its readers' index too); a `RemoveEdge` event
     fn remove_edge(&mut self, id: EdgeId) {
         if let Some(edge) = self.edges.remove(&id) {
             if let Some(set) = self.readers.get_mut(&edge.target) {
                 set.remove(&id);
             }
+            self.ev(history::Event::RemoveEdge(id));
         }
     }
-    /// Signaling, as Fumola's (`graphical::signal`; Algorithm 1 lines 1-5 with the recipe's refinements): from the node
-    /// a put changed, mark each reader edge that is not already marked and whose recorded action is misaligned with the
-    /// new contents, then go on through each marked edge's source. A `Get` is misaligned only when the value it saw
-    /// differs from `new` (`DT-stillClean` otherwise); a force always is. Past the first hop only forces are followed:
-    /// a marked edge's source is a thunk whose *result* may now differ, and only its forcers observed that. An edge
-    /// already marked stops the walk (`DT-alreadyDirty`): every edge into its source is marked already.
-    fn signal(&mut self, target: &Symbol, new: Option<&Val>) {
-        // Nominal Adapton's dirty-paths-in marks allocation edges too (Figure 6; section 5.2's reset "dirties any incoming
-        // edges"): an allocation edge to `target` that recorded something other than what it holds now is misaligned,
-        // its source having returned a handle to a name another put has since given other contents. Repair then checks
-        // it by consistent-action and re-evaluates the source (^ticket(1048): without this, a merge's rest thunk whose
-        // name moved to another allocator kept its old result, and a sort after a few edits lost an element)
+    /// an edge's status set, with an `EdgeSignaled` or `EdgeAligned` event and the edge as it now stands
+    fn set_signaled(&mut self, id: EdgeId, signaled: bool) {
+        if let Some(edge) = self.edges.get_mut(&id) {
+            edge.signaled = signaled;
+            self.ev(if signaled { history::Event::EdgeSignaled(id) } else { history::Event::EdgeAligned(id) });
+            self.log_edge(id);
+        }
+    }
+
+    /// Signaling, as Fumola's (`graphical::signal`; Algorithm 1 lines 1-5 with the recipe's refinements): nothing unless
+    /// the node has a reader that could be marked (a get, a force, or a thunk's allocation); else, between `SignalingBegin` and `SignalingEnd`,
+    /// from the node a put changed, mark each reader edge that is not already marked and whose recorded action is
+    /// misaligned with the new contents, then go on through each marked edge's source. A `Get` is misaligned only when
+    /// the value it saw differs from the new one; a force always is; an allocation (Nominal Adapton's dirtied
+    /// allocation edges, ^ticket(1048)) when what it allocated is not what the name holds now, unless the top level
+    /// made it. Past the first hop only forces are followed: a marked edge's source is a thunk whose *result* may now
+    /// differ, and only its forcers observed that. An edge already marked stops the walk.
+    fn signal(&mut self, target: &Symbol, new: Option<&Val>, from: history::NodeId) {
+        // (a reader that could be marked: a get, a force, or an allocation made by a thunk. Fumola's first rule, a get or
+        // a force only, left a thunk's allocation edge unmarked when nothing yet read the name it allocated, and the
+        // sort lost an element: tests/repair_after_reallocation.rs, n 500, K 1, 42 kept removals)
+        let observed = self.readers.get(target).is_some_and(|ids| {
+            ids.iter().any(|id| {
+                self.edges.get(id).is_some_and(|e| match e.action {
+                    Action::Get(_) | Action::Force(_) => true,
+                    Action::Put(_) => e.source.is_some(),
+                })
+            })
+        });
+        if !observed {
+            return;
+        }
+        self.ev(history::Event::SignalingBegin(from.clone()));
         let now: Option<Node> = self.nodes.get(target).cloned();
         let mut work: Vec<(Symbol, bool)> = vec![(target.clone(), false)];
         while let Some((t, forces_only)) = work.pop() {
@@ -345,32 +502,40 @@ impl Engine {
                 None => continue,
             };
             for id in ids.iter() {
-                if let Some(edge) = self.edges.get_mut(id) {
-                    if edge.signaled {
-                        continue;
-                    }
-                    let misaligned = match &edge.action {
-                        Action::Get(seen) => !forces_only && new.is_none_or(|n| !seen.eq_dyn(&**n)),
-                        Action::Force(_) => true,
-                        Action::Put(a) => !forces_only && now.as_ref().is_some_and(|n| !a.same(n)),
-                    };
-                    if !misaligned {
-                        continue;
-                    }
-                    edge.signaled = true;
-                    if log_on() {
-                        eprintln!("signal edge {id} -> {t} from {:?}", edge.source.as_ref().map(|s| s.to_string()));
-                    }
-                    if let Some(src) = &edge.source {
-                        work.push((src.clone(), true));
-                    }
+                let (misaligned, source) = match self.edges.get(id) {
+                    Some(edge) if !edge.signaled => (
+                        match &edge.action {
+                            Action::Get(seen) => !forces_only && new.is_none_or(|n| !seen.eq_dyn(&**n)),
+                            Action::Force(_) => true,
+                            Action::Put(a) => !forces_only && edge.source.is_some() && now.as_ref().is_some_and(|n| !a.same(n)),
+                        },
+                        edge.source.clone(),
+                    ),
+                    _ => continue,
+                };
+                if !misaligned {
+                    continue;
+                }
+                self.set_signaled(*id, true);
+                if log_on() {
+                    eprintln!("signal edge {id} -> {t} from {:?}", source.as_ref().map(|s| s.to_string()));
+                }
+                if let Some(src) = source {
+                    work.push((src, true));
                 }
             }
         }
+        self.ev(history::Event::SignalingEnd(from));
     }
-    /// put `node` under `id`: nothing if the same is there already; else the old one (and a thunk's trace) replaced,
-    /// and its readers signaled
-    fn put(&mut self, id: &Symbol, node: Node) {
+
+    /// Put `node` under `id`, as Fumola's `put_pointer`: the meta-time ticks; if the same is there already (a matched
+    /// put), only an allocation edge; else a new version (the old thunk's trace leaves the graph with it in performance
+    /// mode, and stays, as Fumola's history keeps it, in history mode), its `AddNode` event and allocation edge, and its
+    /// readers signaled. A poke is the same with no allocation edge, and a `PokeNode` event for its version.
+    fn put(&mut self, id: &Symbol, node: Node, poke: bool) {
+        self.meta += 1;
+        // (an allocation edge for every put in history mode, as Fumola's; in performance mode only for a thunk's)
+        let records_alloc = !poke && (self.history_on || !self.stack.is_empty());
         let existed = match self.nodes.get(id) {
             Some(old) => {
                 let same = match (old, &node) {
@@ -382,21 +547,24 @@ impl Engine {
                     if log_on() {
                         eprintln!("put {id}: same, kept");
                     }
-                    // Fumola's matched put: an allocation edge, nothing else (at the top level, history mode only)
-                    if history_on() || !self.stack.is_empty() {
-                        self.new_edge(id.clone(), Action::Put(Alloc::of(&node)));
+                    if records_alloc {
+                        let v = self.version(id);
+                        let e = self.new_edge(id.clone(), v, Action::Put(Alloc::of(&node)), None);
+                        self.ev(history::Event::AddEdge(e));
                     }
                     return;
                 }
-                if history_on() {
+                if self.history_on {
                     self.check_double_use(id, &node);
                 }
                 if log_on() {
                     eprintln!("put {id}: replaced, by {:?}", self.stack.last().map(|f| f.node.to_string()));
                 }
-                if let Node::Thunk(t) = old {
-                    for e in t.trace.clone().iter() {
-                        self.remove_edge(*e);
+                if !self.history_on {
+                    if let Node::Thunk(t) = old {
+                        for e in t.trace.clone().iter() {
+                            self.remove_edge(*e);
+                        }
                     }
                 }
                 true
@@ -412,13 +580,24 @@ impl Engine {
             Node::Cell(v) => Some(v.clone()),
             Node::Thunk(_) => None,
         };
-        let alloc = if history_on() || !self.stack.is_empty() { Some(Alloc::of(&node)) } else { None };
+        let alloc = Alloc::of(&node);
         self.nodes.insert(id.clone(), node);
-        if let Some(a) = alloc {
-            self.new_edge(id.clone(), Action::Put(a));
+        if self.history_on {
+            self.versions.insert(id.clone(), self.meta);
+        }
+        self.log_node(id, self.meta);
+        let node_id = history::NodeId { space: Some(id.clone()), meta_time: self.meta };
+        if poke {
+            self.ev(history::Event::PokeNode(node_id.clone()));
+        } else {
+            self.ev(history::Event::AddNode(node_id.clone()));
+            if records_alloc {
+                let e = self.new_edge(id.clone(), self.meta, Action::Put(alloc), None);
+                self.ev(history::Event::AddEdge(e));
+            }
         }
         if existed {
-            self.signal(id, new.as_ref());
+            self.signal(id, new.as_ref(), node_id);
         }
     }
     /// (history mode) Nominal Adapton's double use of one name, asked at the put, as Fumola's `check_double_use`: a
@@ -437,7 +616,9 @@ impl Engine {
                 if let Action::Put(a) = &edge.action {
                     if !a.same(node) {
                         if let Some(src) = &edge.source {
-                            if self.stack.iter().any(|f| &f.node == src) {
+                            // (the version too, as Fumola compares node ids: a replaced thunk's old trace stays in history
+                            // mode, and an allocation by its old version is no double use by the new one)
+                            if self.stack.iter().any(|f| &f.node == src && f.version == edge.source_meta) {
                                 panic!("adapton_rs: double use of `{id}`: `{src}`, still running, allocated something else under it (edge {eid}); now `{}` puts another", self.stack.last().unwrap().node);
                             }
                         }
@@ -501,7 +682,7 @@ handle!(Thunk, "Thunk");
 pub fn cell<T: Data>(name: Symbol, value: T) -> Cell<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        e.put(&id, Node::Cell(Rc::new(value)));
+        e.put(&id, Node::Cell(Rc::new(value)), false);
         id
     });
     stat(|s| s.puts += 1);
@@ -511,19 +692,22 @@ pub fn cell<T: Data>(name: Symbol, value: T) -> Cell<T> {
 /// Put a new value in a cell through its handle (Fumola: `c := value`, with `c` a pointer): nothing changes if the
 /// value is equal to the one there; otherwise everything that read the cell is marked for repair.
 pub fn put<T: Data>(c: &Cell<T>, value: T) {
-    with(|e| e.put(&c.name, Node::Cell(Rc::new(value))));
+    with(|e| e.put(&c.name, Node::Cell(Rc::new(value)), false));
     stat(|s| s.puts += 1);
 }
 
 /// Read a cell (Fumola: `@c`), recording the read as an edge of the current thunk (or of the top level).
 pub fn get<T: Data>(c: &Cell<T>) -> T {
     let v = with(|e| {
+        e.meta += 1;
         let v = match e.nodes.get(&c.name) {
             Some(Node::Cell(v)) => v.clone(),
             Some(Node::Thunk(_)) => panic!("adapton_rs: get of `{}`, a thunk; force it", c.name),
             None => panic!("adapton_rs: get of `{}`, which no cell is named", c.name),
         };
-        e.new_edge(c.name.clone(), Action::Get(v.clone()));
+        let m = e.meta;
+        let id = e.new_edge(c.name.clone(), m, Action::Get(v.clone()), None);
+        e.ev(history::Event::AddEdge(id));
         v
     });
     stat(|s| s.gets += 1);
@@ -536,8 +720,8 @@ pub fn get<T: Data>(c: &Cell<T>) -> T {
 pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: Rc::new(vec![]) };
-        e.put(&id, Node::Thunk(node));
+        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, result_meta: 0, trace: Rc::new(vec![]) };
+        e.put(&id, Node::Thunk(node), false);
         id
     });
     stat(|s| s.puts += 1);
@@ -546,18 +730,7 @@ pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T
 
 /// Force a thunk (Fumola: `force t`): its result, computed now, repaired, or reused, and the force recorded as an edge.
 pub fn force<T: Data>(t: &Thunk<T>) -> T {
-    let eid = with(|e| e.new_edge(t.name.clone(), Action::Force(None)));
-    let v = compute(&t.name);
-    with(|e| {
-        // (^ticket(1048), as Fumola's force_end) a thunk dirtied while it ran -- a later re-evaluation re-allocated a
-        // name it had already used -- ends with a signaled edge in its trace; its demand edge stays signaled, so its
-        // forcer does not take the value as aligned (Nominal Adapton's all-clean-out)
-        let dirty = e.thunk_dirty(&t.name);
-        if let Some(edge) = e.edges.get_mut(&eid) {
-            edge.action = Action::Force(Some(v.clone()));
-            edge.signaled = dirty;
-        }
-    });
+    let v = force_named(&t.name, None);
     stat(|s| s.forces += 1);
     downcast(&v, "thunk", &t.name)
 }
@@ -588,7 +761,8 @@ pub fn here() -> Option<Symbol> {
     with(|e| e.space.clone())
 }
 
-/// Read a cell without recording an edge (Fumola: `A.peek`); `None` if it is not a cell holding a `T`.
+/// Read a cell without recording an edge (Fumola: `A.peek`); `None` if it is not a cell holding a `T`. No meta-time
+/// passes and nothing is logged.
 pub fn peek<T: Data>(c: &Cell<T>) -> Option<T> {
     with(|e| match e.nodes.get(&c.name) {
         Some(Node::Cell(v)) => v.any().downcast_ref::<T>().cloned(),
@@ -604,15 +778,15 @@ pub fn peek_thunk<T: Data>(t: &Thunk<T>) -> Option<T> {
     })
 }
 
-/// Write a cell without signaling its readers (Fumola: `A.poke`): for bookkeeping the computation does not depend on.
+/// Write a cell without an allocation edge (Fumola: `A.poke`), as a counter is written: the meta-time ticks; a value
+/// equal to the one there changes nothing; else a new version (a `PokeNode` event in history mode), and the cell's
+/// readers signaled, as a put does.
 pub fn poke<T: Data>(c: &Cell<T>, value: T) {
-    with(|e| {
-        e.nodes.insert(c.name.clone(), Node::Cell(Rc::new(value)));
-    })
+    with(|e| e.put(&c.name, Node::Cell(Rc::new(value)), true))
 }
 
 /// Run `f`, then put the graph back as it was before (Fumola: `A.scratch(thunk { .. })`): for trying an edit and its
-/// repair, and measuring them, without keeping either. O(1): the graph's maps are persistent.
+/// repair, and measuring them, without keeping either. O(1): the graph's maps are persistent, the history's too.
 pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
     let saved = with(|e| e.clone());
     let r = f();
@@ -620,9 +794,28 @@ pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// Start the engine afresh: no nodes, no edges (Fumola: `A.reset()`). Statistics are kept; [`reset_stats`] clears them.
+/// Start the engine afresh: no nodes, no edges, no history (Fumola: `A.reset()`). Statistics are kept;
+/// [`reset_stats`] clears them.
 pub fn reset() {
     with(|e| *e = Engine::default());
+}
+
+/// Choose history mode (`true`) or performance mode (`false`) for this thread, and start the engine afresh in it
+/// ([`reset`]). Without a call, ADAPTON_HISTORY=1 says.
+pub fn set_history_mode(on: bool) {
+    HISTORY.with(|h| h.set(Some(on)));
+    reset();
+}
+
+/// Whether this thread's engine keeps a history.
+pub fn history_mode() -> bool {
+    with(|e| e.history_on)
+}
+
+/// The history so far (empty in performance mode): every event, node version and edge, as Fumola's. O(1): a copy of
+/// persistent vectors. [`history::into_json`] writes it as Fumola's `IntoJSON` does.
+pub fn history() -> history::History {
+    with(|e| e.history.clone())
 }
 
 /// What the engine has done since [`reset_stats`]: counts that measure a repair.
@@ -666,97 +859,165 @@ pub fn graph_size() -> GraphSize {
     with(|e| GraphSize { nodes: e.nodes.len(), edges: e.edges.len(), readers: e.readers.iter().map(|(_, s)| s.len()).sum() })
 }
 
-// ---- force, repair, evaluate
+// ---- force, repair, evaluate (Fumola's force_begin, repair_step, repair_resume and force_end)
 
-enum State {
-    Cached(Val, Rc<Vec<EdgeId>>),
-    Fresh,
+enum Start {
+    Hit(Val),
+    Repair(history::NodeId, EdgeId, Rc<Vec<EdgeId>>),
+    Miss(EdgeId),
 }
 
-fn compute(id: &Symbol) -> Val {
-    let state = with(|e| match e.nodes.get(id) {
-        Some(Node::Thunk(t)) => match &t.result {
-            Some(r) => State::Cached(r.clone(), t.trace.clone()),
-            None => State::Fresh,
-        },
-        Some(Node::Cell(_)) => panic!("adapton_rs: force of `{}`, a cell; get it", id),
-        None => panic!("adapton_rs: force of `{}`, which no thunk is named", id),
+/// Force the thunk named `id`: by a new edge from the running thunk (or the top level), or, for a repair checking one
+/// of its edges, by that edge (`repairing`), as Fumola's `force_begin`. The meta-time ticks. A cached result whose
+/// trace holds no signaled edge is the answer (`ForceBegin` with its meta-time, then `ForceEnd`); one whose trace does
+/// is repaired first (`RepairBegin`); no result, the thunk is evaluated (`ForceBegin` as a miss).
+fn force_named(id: &Symbol, repairing: Option<EdgeId>) -> Val {
+    let start = with(|e| {
+        e.meta += 1;
+        let t = match e.nodes.get(id) {
+            Some(Node::Thunk(t)) => t.clone(),
+            Some(Node::Cell(_)) => panic!("adapton_rs: force of `{}`, a cell; get it", id),
+            None => panic!("adapton_rs: force of `{}`, which no thunk is named", id),
+        };
+        let m = e.meta;
+        match &t.result {
+            Some(r) => {
+                let eid = match repairing {
+                    Some(x) => x,
+                    // (as Fumola's: the edge of a force that finds a result is made with no AddEdge event)
+                    None => e.new_edge(id.clone(), m, Action::Force(Some(r.clone())), None),
+                };
+                e.ev(history::Event::ForceBegin(eid, Some(t.result_meta)));
+                if !e.thunk_dirty(id) {
+                    e.ev(history::Event::ForceEnd(eid));
+                    if log_on() {
+                        eprintln!("force {id}: cached, clean");
+                    }
+                    Start::Hit(r.clone())
+                } else {
+                    let nid = e.node_id(id);
+                    e.ev(history::Event::RepairBegin(nid.clone()));
+                    Start::Repair(nid, eid, t.trace.clone())
+                }
+            }
+            None => {
+                let eid = match repairing {
+                    Some(x) => x,
+                    None => {
+                        let x = e.new_edge(id.clone(), m, Action::Force(None), None);
+                        e.ev(history::Event::AddEdge(x));
+                        x
+                    }
+                };
+                e.ev(history::Event::ForceBegin(eid, None));
+                if log_on() {
+                    eprintln!("force {id}: fresh");
+                }
+                Start::Miss(eid)
+            }
+        }
     });
-    match state {
-        State::Cached(result, trace) => {
-            if clean(&trace) {
-                if log_on() {
-                    eprintln!("force {id}: cached, clean");
-                }
-                stat(|s| s.reuses += 1);
-                result
-            } else {
-                if log_on() {
-                    eprintln!("force {id}: re-evaluated");
-                }
-                stat(|s| s.reevaluations += 1);
-                evaluate(id)
-            }
+    match start {
+        Start::Hit(v) => {
+            stat(|s| s.reuses += 1);
+            v
         }
-        State::Fresh => {
-            if log_on() {
-                eprintln!("force {id}: fresh");
-            }
+        Start::Repair(nid, eid, trace) => repair(id, nid, eid, &trace),
+        Start::Miss(eid) => {
             stat(|s| s.misses += 1);
-            evaluate(id)
+            evaluate(id, eid)
         }
     }
 }
 
-/// Algorithm 1's walk of a trace: true if every edge still holds (each marked one checked, in order, and realigned)
-fn clean(trace: &[EdgeId]) -> bool {
-    // (^ticket(1048)) Nominal Adapton's force needs all-clean-out at the end: a walk can be overtaken by a re-allocation
-    // further along it that signals an edge it already passed; then it walks again
+/// Algorithm 1's repair of a thunk with a signaled edge in its trace, as Fumola's `repair_step` and `repair_resume`:
+/// each signaled edge checked in order (a get or an allocation against what the name holds now; a force by forcing its
+/// target on the edge's behalf and comparing results, the target all clean) and, if it holds, aligned again
+/// (`EdgeAligned`). A walk overtaken by a re-allocation further along it that signals an edge it already passed walks
+/// again (Nominal Adapton's all-clean-out). All aligned: the cached result stands (`RepairEnd` aligned, `ForceEnd`).
+/// One not: the old trace leaves the graph (`RemoveEdge`), the meta-time ticks, and a new version is evaluated
+/// (`AddNode`, `RepairEnd` re-evaluated) on the same demand edge.
+fn repair(id: &Symbol, nid: history::NodeId, demand: EdgeId, trace: &[EdgeId]) -> Val {
     loop {
-        if !clean_once(trace) {
-            return false;
+        let mut misaligned = false;
+        for eid in trace {
+            let edge = match with(|e| e.edges.get(eid).cloned()) {
+                Some(edge) => edge,
+                None => {
+                    misaligned = true;
+                    break;
+                }
+            };
+            if !edge.signaled {
+                continue;
+            }
+            let holds = match &edge.action {
+                Action::Put(a) => with(|e| e.nodes.get(&edge.target).is_some_and(|n| a.same(n))),
+                Action::Get(seen) => with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Cell(now)) if now.eq_dyn(&**seen))),
+                Action::Force(Some(seen)) => {
+                    let exists = with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Thunk(_))));
+                    exists && {
+                        let v = force_named(&edge.target, Some(*eid));
+                        v.eq_dyn(&**seen) && !with(|e| e.thunk_dirty(&edge.target))
+                    }
+                }
+                Action::Force(None) => false,
+            };
+            if !holds {
+                misaligned = true;
+                break;
+            }
+            with(|e| e.set_signaled(*eid, false));
         }
-        if !with(|e| trace.iter().any(|id| e.edges.get(id).is_some_and(|x| x.signaled))) {
-            return true;
+        if misaligned {
+            break;
+        }
+        if !with(|e| trace.iter().any(|x| e.edges.get(x).is_some_and(|x| x.signaled))) {
+            let r = with(|e| {
+                e.ev(history::Event::RepairEnd(nid.clone(), history::RepairOutcome::Aligned));
+                e.ev(history::Event::ForceEnd(demand));
+                match e.nodes.get(id) {
+                    Some(Node::Thunk(t)) => t.result.clone().expect("adapton_rs: a repaired thunk's result"),
+                    _ => unreachable!(),
+                }
+            });
+            if log_on() {
+                eprintln!("force {id}: cached, repaired");
+            }
+            stat(|s| s.reuses += 1);
+            return r;
         }
     }
-}
-fn clean_once(trace: &[EdgeId]) -> bool {
-    for id in trace {
-        let edge = match with(|e| e.edges.get(id).cloned()) {
-            Some(edge) => edge,
-            None => return false,
-        };
-        if !edge.signaled {
-            continue;
+    with(|e| {
+        for x in trace {
+            e.remove_edge(*x);
         }
-        let holds = match &edge.action {
-            Action::Get(seen) => with(|e| match e.nodes.get(&edge.target) {
-                Some(Node::Cell(now)) => now.eq_dyn(&**seen),
-                _ => false,
-            }),
-            Action::Force(Some(seen)) => {
-                let exists = with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Thunk(_))));
-                // (^ticket(1048)) realigned only if the target is itself all clean now
-                exists && compute(&edge.target).eq_dyn(&**seen) && !with(|e| e.thunk_dirty(&edge.target))
-            }
-            Action::Force(None) => false,
-            // Nominal Adapton's consistent-action for an allocation: what it allocated is what the name holds now
-            Action::Put(a) => with(|e| e.nodes.get(&edge.target).is_some_and(|n| a.same(n))),
-        };
-        if !holds {
-            return false;
+        e.meta += 1;
+        if let Some(Node::Thunk(t)) = e.nodes.get_mut(id) {
+            t.trace = Rc::new(vec![]);
+            t.result = None;
         }
-        with(|e| {
-            if let Some(edge) = e.edges.get_mut(id) {
-                edge.signaled = false;
-            }
-        });
+        let m = e.meta;
+        if e.history_on {
+            e.versions.insert(id.clone(), m);
+        }
+        e.log_node(id, m);
+        e.ev(history::Event::AddNode(history::NodeId { space: Some(id.clone()), meta_time: m }));
+        e.ev(history::Event::RepairEnd(nid, history::RepairOutcome::Reevaluated));
+    });
+    if log_on() {
+        eprintln!("force {id}: re-evaluated");
     }
-    true
+    stat(|s| s.reevaluations += 1);
+    evaluate(id, demand)
 }
 
-fn evaluate(id: &Symbol) -> Val {
+/// Run a thunk's body, as Fumola's cache miss and `force_end`: its edges are its trace; at the end the meta-time
+/// ticks, the result is cached (the version logged again, with its result and trace), and the demand edge completed
+/// (`ForceEnd`; its action now the result, its meta-times the evaluation's, aligned, unless the thunk ends with a
+/// signaled edge in its trace -- a later re-evaluation re-allocated a name it had used -- then signaled: Nominal
+/// Adapton's all-clean-out; `UpdateEdge`).
+fn evaluate(id: &Symbol, demand: EdgeId) -> Val {
     let body = with(|e| {
         let t = match e.nodes.get(id) {
             Some(Node::Thunk(t)) => t.clone(),
@@ -769,17 +1030,35 @@ fn evaluate(id: &Symbol) -> Val {
             e.remove_edge(*old);
         }
         let saved_space = std::mem::replace(&mut e.space, t.space.clone());
-        e.stack.push(Frame { node: id.clone(), trace: vec![], saved_space });
+        let version = e.version(id);
+        let meta_begin = e.meta;
+        e.stack.push(Frame { node: id.clone(), version, meta_begin, trace: vec![], saved_space });
         t.body
     });
     let v = body.run();
     with(|e| {
+        e.meta += 1;
         let frame = e.stack.pop().expect("adapton_rs: the stack");
         e.space = frame.saved_space;
+        let m = e.meta;
+        let trace = Rc::new(frame.trace);
         if let Some(Node::Thunk(t)) = e.nodes.get_mut(id) {
             t.result = Some(v.clone());
-            t.trace = Rc::new(frame.trace);
+            t.result_meta = m;
+            t.trace = trace.clone();
         }
+        e.log_node(id, frame.version);
+        e.ev(history::Event::ForceEnd(demand));
+        if let Some(edge) = e.edges.get_mut(&demand) {
+            edge.action = Action::Force(Some(v.clone()));
+            edge.meta_times = (frame.meta_begin, m);
+            edge.signaled = false;
+        }
+        if trace.iter().any(|x| e.edges.get(x).is_some_and(|x| x.signaled)) {
+            e.set_signaled(demand, true);
+        }
+        e.ev(history::Event::UpdateEdge(demand));
+        e.log_edge(demand);
     });
     v
 }

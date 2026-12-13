@@ -29,6 +29,9 @@ pub enum Kind {
     Text(Rc<str>),
     /// One symbol applied to another, Fumola's `s(t)`, and the name a symbol gets inside a space.
     Call(Symbol, Symbol),
+    /// One symbol tagged by another, Fumola's `` s-`tag `` (printed `s-tag`): the names a library gives a node's
+    /// helpers, as `levelTree.fumola`'s `` symbol-`element ``.
+    Tag(Symbol, Symbol),
 }
 
 // (as Fumola's Symbol::portable_hash: `DefaultHasher` over the symbol's one-line printed form, "3", "x", "a(b)", so a
@@ -43,6 +46,11 @@ fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
             h.write(b"(");
             stream(&b.0.kind, h);
             h.write(b")");
+        }
+        Kind::Tag(a, b) => {
+            stream(&a.0.kind, h);
+            h.write(b"-");
+            stream(&b.0.kind, h);
         }
     }
 }
@@ -65,9 +73,10 @@ impl Symbol {
     pub fn call(&self, arg: &Symbol) -> Symbol {
         Symbol::new(Kind::Call(self.clone(), arg.clone()))
     }
-    /// This symbol with a tag (Fumola: `` s-`tag ``): a fresh name derived from this one, as a thunk's helpers are named.
+    /// This symbol with a tag (Fumola: `` s-`tag ``, printed `s-tag`): a fresh name derived from this one, as a
+    /// thunk's helpers are named.
     pub fn tag(&self, tag: &str) -> Symbol {
-        self.call(&Symbol::text(tag))
+        Symbol::new(Kind::Tag(self.clone(), Symbol::text(tag)))
     }
     /// What the symbol is made of.
     pub fn kind(&self) -> &Kind {
@@ -131,6 +140,7 @@ impl fmt::Display for Symbol {
             Kind::Nat(n) => write!(f, "{}", n),
             Kind::Text(t) => write!(f, "{}", t),
             Kind::Call(a, b) => write!(f, "{}({})", a, b),
+            Kind::Tag(a, b) => write!(f, "{}-{}", a, b),
         }
     }
 }
