@@ -380,6 +380,11 @@ fn balanced_cut<X: Data>(next: &Cell<List<X>>, first: &Symbol, n: usize) -> (usi
     }
 }
 #[allow(clippy::type_complexity)]
+fn balanced_chunk_run_right<X: Data>(args: &(List<InChunk<X>>, usize, usize, u64, Le<X>, Thunk<ChunkList<X>>)) -> ChunkList<X> {
+    let (cell, n, best, k, le, nil) = args;
+    balanced_chunk_run(&(cell.clone(), *n - *best, *k, *le, nil.clone()))
+}
+#[allow(clippy::type_complexity)]
 fn balanced_chunk_run<X: Data>(args: &(List<InChunk<X>>, usize, u64, Le<X>, Thunk<ChunkList<X>>)) -> ChunkList<X> {
     let (xs, n, k, le, nil) = args;
     let c = xs.as_ref()?;
@@ -388,7 +393,8 @@ fn balanced_chunk_run<X: Data>(args: &(List<InChunk<X>>, usize, u64, Le<X>, Thun
     }
     let (best, best_cell, cut) = balanced_cut(&c.next, &c.symbol, *n);
     let left = memo(cut.call(&Symbol::text("CL")), balanced_chunk_run::<X>, (xs.clone(), best, *k, *le, nil.clone()));
-    let right = memo(cut.call(&Symbol::text("CR")), balanced_chunk_run::<X>, (best_cell, *n - best, *k, *le, nil.clone()));
+    // (the thunk holds n and best, as Fumola's closure does: its body computes n - best)
+    let right = memo(cut.call(&Symbol::text("CR")), balanced_chunk_run_right::<X>, (best_cell, *n, best, *k, *le, nil.clone()));
     within_space(&sym!(cmerge).call(&cut), || chunk_merge_by(&(left, 0, right, 0, *k, nil.clone(), *le)))
 }
 
@@ -414,7 +420,7 @@ fn chunk_tree_rec<X: Data>(args: &(ChunkList<X>, Tree<OutChunk<X>>, Option<u64>)
             if level_lte(level, *parent) {
                 let right_left = out_leaf(&cl.name, &cl.chunk);
                 // (the rest forced inside the thunk, as Fumola's `force (symbol-`orec1 := thunk { chunkTreeRec(force(cell.next), ..) })`)
-                let (right, next) = memo(cl.name.tag("orec1"), chunk_tree_rec_rest::<X>, (cl.next.clone(), right_left, Some(level)));
+                let (right, next) = memo(cl.name.tag("orec1"), chunk_tree_rec_rest::<X>, (cl.clone(), right_left, Some(level)));
                 let left2 = cell(cl.name.tag("obinary"), LevelTree::Binary { symbol: cl.name.clone(), level, left: left.clone(), right });
                 memo(cl.name.tag("orec2"), chunk_tree_rec::<X>, (next, left2, *parent))
             } else {
@@ -425,8 +431,9 @@ fn chunk_tree_rec<X: Data>(args: &(ChunkList<X>, Tree<OutChunk<X>>, Option<u64>)
 }
 
 #[allow(clippy::type_complexity)]
-fn chunk_tree_rec_rest<X: Data>(args: &(Thunk<ChunkList<X>>, Tree<OutChunk<X>>, Option<u64>)) -> (Tree<OutChunk<X>>, ChunkList<X>) {
-    chunk_tree_rec(&(force(&args.0), args.1.clone(), args.2))
+fn chunk_tree_rec_rest<X: Data>(args: &(ChunkCell<X>, Tree<OutChunk<X>>, Option<u64>)) -> (Tree<OutChunk<X>>, ChunkList<X>) {
+    // (the whole cell, as Fumola's closure holds `cell`: its body forces cell.next)
+    chunk_tree_rec(&(force(&args.0.next), args.1.clone(), args.2))
 }
 
 /// How much of the sorted output a program asks for (Fumola: `Demand`), said as what it means.
