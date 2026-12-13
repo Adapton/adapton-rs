@@ -9,7 +9,7 @@ documentation = "https://docs.rs/adapton-rs"
 repository = "https://github.com/Adapton/adapton-rs"
 readme = "README.md"
 # (the reports' benches and scripts are for this repository, not the published crate)
-exclude = ["tools/"]
+exclude = ["tools/", "consensus-ref"]
 keywords = ["incremental", "adapton", "memoization", "dcg"]
 categories = ["algorithms", "caching"]
 

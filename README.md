@@ -43,6 +43,15 @@ and edge ids (from 1001), and `history::into_json` writes them in the JSON of Fu
 [adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge sort.
 `tests/history.rs` checks Fumola's own tests' event lists. Performance mode, the default, keeps no history.
 
+## Consensus
+
+CI's `consensus` job checks this crate against the **standard**: the history that Fumola, adapton-rs and adapton-ml
+agreed on for the experiments in [adapton-consensus](https://github.com/Adapton/adapton-consensus), where no
+implementation is canonical. A change that alters the history fails the job, which names the first differing item; a
+new semantics is proposed there, as a pull request updating the standard, named in this repository's `consensus-ref`
+file (normally `main`) while the three implementations follow it. See its
+[WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
+
 ## Collections
 
 `list` (cells linked by name, with an editor) and `level_tree` (Pugh and Teitelbaum's level trees; the chunked merge
