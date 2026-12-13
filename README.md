@@ -33,6 +33,16 @@ arguments (Rust closures cannot be compared, and a put must compare the thunk it
 The engine is Fumola's *performance mode*: no history, the newest version of each node, a replaced thunk's trace
 removed with it. See the [crate documentation](src/lib.rs) for the semantics.
 
+## History mode and the event log
+
+With `ADAPTON_HISTORY=1` (or `set_history_mode(true)`) the engine runs Fumola's default mode and keeps its history:
+`history()` returns every event, node version and edge, with Fumola's meta-times, node ids `(space, time, meta-time)`
+and edge ids (from 1001), and `history::into_json` writes them in the JSON of Fumola's `IntoJSON`
+(`{ "events": [...], "nodes": [...], "edges": [...] }`). The same program logs the same history in Fumola, here and in
+[adapton-ml](https://github.com/Adapton/adapton-ml), up to how each language prints values and thunk bodies;
+[adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge sort.
+`tests/history.rs` checks Fumola's own tests' event lists. Performance mode, the default, keeps no history.
+
 ## Collections
 
 `list` (cells linked by name, with an editor) and `level_tree` (Pugh and Teitelbaum's level trees; the chunked merge
