@@ -20,9 +20,27 @@ use crate::{cell, counters, force, get, memo, sym, thunk, within_space, Cell, Da
 /// A level tree (Fumola: `LevelTree<X>`): empty, an element, or a gap between two subtrees.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LevelTree<X> {
+    /// No elements.
     Empty,
-    Element { symbol: Symbol, element: X },
-    Binary { symbol: Symbol, level: u64, left: Tree<X>, right: Tree<X> },
+    /// One element and its symbol.
+    Element {
+        /// The element's symbol: its name, and through its hash, its level.
+        symbol: Symbol,
+        /// The element.
+        element: X,
+    },
+    /// A gap between two subtrees: the elements of `left`, then those of `right`, split just before the element named
+    /// `symbol`, the first of `right`.
+    Binary {
+        /// The symbol of the element the tree splits at; it names this node.
+        symbol: Symbol,
+        /// That element's level (its symbol's): at least the level of every gap below this one.
+        level: u64,
+        /// The elements before the split.
+        left: Tree<X>,
+        /// The elements from the split on.
+        right: Tree<X>,
+    },
 }
 /// A level tree in a cell (Fumola: `LevelTree_<X>`, a pointer to a tree).
 pub type Tree<X> = Cell<LevelTree<X>>;
@@ -181,8 +199,11 @@ pub type Le<X> = fn(&X, &X) -> bool;
 /// thunk that makes the rest only when forced.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChunkCell<X> {
+    /// The chunk's elements, sorted, each with its symbol.
     pub chunk: OutChunk<X>,
+    /// The chunk's name: the symbol of its first element.
     pub name: Symbol,
+    /// The rest of the stream, computed only when forced.
     pub next: Thunk<ChunkList<X>>,
 }
 /// A sorted chunk stream (Fumola: `ChunkList<X>`).

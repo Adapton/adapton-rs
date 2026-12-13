@@ -67,6 +67,7 @@
 //! [`list`] (cells linked by name, with an editor) and [`level_tree`] (Pugh and Teitelbaum's level trees, the chunked
 //! merge sort with lazy merges, and demand stopped at a level boundary) are Fumola's `List` and `levelTree`, ported
 //! to this API with the same shapes and the same costs: what is constant, linear or logarithmic there is here.
+#![warn(missing_docs)]   // (every public item documented: CI's clippy -D warnings keeps it at 100%)
 
 use std::any::Any;
 use std::cell::RefCell;
