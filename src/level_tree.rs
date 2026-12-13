@@ -11,7 +11,6 @@
 //! and the same costs: `force (name := thunk { .. })` is [`memo`]`(name, f, args)`, the closure's captured variables
 //! its arguments.
 
-use std::cell::Cell as StdCell;
 use std::rc::Rc;
 
 use crate::list::{self, List, ListCell};
@@ -55,21 +54,28 @@ fn level_lte(level: u64, parent: Option<u64>) -> bool {
 // ---- sticky levels (Fumola's setStickyLevel, isSticky, stickySymbol, stickyInput)
 
 thread_local! {
-    static STICKY: StdCell<Option<u64>> = const { StdCell::new(None) };
+    /// the sticky level's cell's name (Fumola: `` `levelTree(`stickyLevel) ``), made once
+    static STICKY_NAME: Symbol = sym!(levelTree).call(&sym!(stickyLevel));
+}
+fn sticky_cell() -> Cell<u64> {
+    // (read by name alone, as Fumola's `A.peek` reads it: `prim "adaptonPointer"` takes the symbol as the pointer)
+    Cell { name: STICKY_NAME.with(|s| s.clone()), _t: std::marker::PhantomData }
 }
 /// Symbols at whole level `l` and above become placeholders (Fumola: `setStickyLevel`): an element with such a symbol
 /// gets a new symbol below the level, and its old symbol stays as an empty leaf, so that removing the element never
-/// moves the top of a division (report 85's *sticky ancestors*). Report 92 runs at `K + 8`.
+/// moves the top of a division (report 85's *sticky ancestors*). Report 92 runs at `K + 8`. As Fumola's, the level
+/// lives in the cell `levelTree(stickyLevel)` (put here, in the current space), and [`is_sticky`] reads it with a
+/// [`peek`](crate::peek), so choosing it records no dependency; [`reset`](crate::reset) clears it with the graph.
 pub fn set_sticky_level(l: u64) {
-    STICKY.with(|s| s.set(Some(l * LEVEL_UNIT)))
+    cell(STICKY_NAME.with(|s| s.clone()), l * LEVEL_UNIT);
 }
-/// No sticky level.
+/// No sticky level (Fumola has none to call: a fresh graph has no level): the cell put at a level no symbol reaches.
 pub fn clear_sticky_level() {
-    STICKY.with(|s| s.set(None))
+    cell(STICKY_NAME.with(|s| s.clone()), u64::MAX);
 }
 /// Whether `s` is at the sticky level or above (Fumola: `isSticky`).
 pub fn is_sticky(s: &Symbol) -> bool {
-    STICKY.with(|t| t.get()).is_some_and(|h| s.level() >= h)
+    crate::peek(&sticky_cell()).is_some_and(|h| s.level() >= h)
 }
 /// The symbol an element with sticky symbol `s` gets: the first of `s(1)`, `s(2)`, .. below the sticky level (Fumola:
 /// `stickySymbol`).
@@ -109,7 +115,8 @@ fn leaf_of<X: Data>(symbol: &Symbol, element: &X) -> Tree<X> {
 /// the steps near it run again. O(n) the first time; O(log n) expected steps after an edit.
 pub fn from_list<X: Data>(list: &List<X>) -> Option<Tree<X>> {
     let c = list.as_ref()?;
-    let nil = cell(sym!(nilList), None::<ListCell<X>>);
+    // (Fumola names its nil sentinels with a quoted symbol, `` `(nilList) ``: here the text it prints as)
+    let nil = cell(Symbol::text("(nilList)"), None::<ListCell<X>>);
     let (tree, _) = from_list_rec(&(c.next.clone(), leaf_of(&c.symbol, &c.element), None, nil));
     Some(tree)
 }
@@ -321,7 +328,8 @@ fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64
 /// The chunked merge sort with the balanced cut (Fumola: `balancedChunkSortBy_`, report 88's best practice): a list of
 /// input chunks divided at the highest-level gap in the middle third of each run, leaves sorted, sides merged lazily.
 pub fn balanced_chunk_sort_by<X: Data>(head: &Cell<List<InChunk<X>>>, k: u64, le: Le<X>) -> Thunk<ChunkList<X>> {
-    let nil = thunk(sym!(nilChunks), nil_chunks::<X>, ());
+    // (Fumola: `` `(nilChunks) ``, a quoted symbol; here the text it prints as)
+    let nil = thunk(Symbol::text("(nilChunks)"), nil_chunks::<X>, ());
     thunk(sym!(balancedChunkResult), balanced_result::<X>, (head.clone(), k, le, nil))
 }
 #[allow(clippy::type_complexity)]
@@ -379,8 +387,8 @@ fn balanced_chunk_run<X: Data>(args: &(List<InChunk<X>>, usize, u64, Le<X>, Thun
         return if c.element.is_empty() { None } else { leaf_sorted_by(&c.symbol, &c.element, nil, *le) };
     }
     let (best, best_cell, cut) = balanced_cut(&c.next, &c.symbol, *n);
-    let left = memo(cut.tag("CL"), balanced_chunk_run::<X>, (xs.clone(), best, *k, *le, nil.clone()));
-    let right = memo(cut.tag("CR"), balanced_chunk_run::<X>, (best_cell, *n - best, *k, *le, nil.clone()));
+    let left = memo(cut.call(&Symbol::text("CL")), balanced_chunk_run::<X>, (xs.clone(), best, *k, *le, nil.clone()));
+    let right = memo(cut.call(&Symbol::text("CR")), balanced_chunk_run::<X>, (best_cell, *n - best, *k, *le, nil.clone()));
     within_space(&sym!(cmerge).call(&cut), || chunk_merge_by(&(left, 0, right, 0, *k, nil.clone(), *le)))
 }
 
@@ -405,7 +413,8 @@ fn chunk_tree_rec<X: Data>(args: &(ChunkList<X>, Tree<OutChunk<X>>, Option<u64>)
             let level = cl.name.level();
             if level_lte(level, *parent) {
                 let right_left = out_leaf(&cl.name, &cl.chunk);
-                let (right, next) = memo(cl.name.tag("orec1"), chunk_tree_rec::<X>, (force(&cl.next), right_left, Some(level)));
+                // (the rest forced inside the thunk, as Fumola's `force (symbol-`orec1 := thunk { chunkTreeRec(force(cell.next), ..) })`)
+                let (right, next) = memo(cl.name.tag("orec1"), chunk_tree_rec_rest::<X>, (cl.next.clone(), right_left, Some(level)));
                 let left2 = cell(cl.name.tag("obinary"), LevelTree::Binary { symbol: cl.name.clone(), level, left: left.clone(), right });
                 memo(cl.name.tag("orec2"), chunk_tree_rec::<X>, (next, left2, *parent))
             } else {
@@ -413,6 +422,11 @@ fn chunk_tree_rec<X: Data>(args: &(ChunkList<X>, Tree<OutChunk<X>>, Option<u64>)
             }
         }
     }
+}
+
+#[allow(clippy::type_complexity)]
+fn chunk_tree_rec_rest<X: Data>(args: &(Thunk<ChunkList<X>>, Tree<OutChunk<X>>, Option<u64>)) -> (Tree<OutChunk<X>>, ChunkList<X>) {
+    chunk_tree_rec(&(force(&args.0), args.1.clone(), args.2))
 }
 
 /// How much of the sorted output a program asks for (Fumola: `Demand`), said as what it means.
