@@ -36,6 +36,8 @@ impl Program {
     /// The first run: the graph built, ending at the demanded tree forced; its values.
     pub fn first_run(inp: &Input, one: bool, bound: Option<u64>) -> (Program, Vec<u64>) {
         adapton_rs::reset();
+        // (the sticky level lives in a graph cell, as Fumola's, so a reset clears it: set again after it)
+        lt::set_sticky_level(inp.sticky / adapton_rs::LEVEL_UNIT);
         let head = within_space(&sym!(inputList), || cell(sym!(inputHead), list::from_iter(inp.chunks.clone())));
         let sorted = within_space(&sym!(mergeSort), || lt::balanced_chunk_sort_by(&head, inp.k, nat_le));
         let out = thunk(sym!(OutTree), out_body, (sorted.clone(), one, bound));
