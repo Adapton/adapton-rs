@@ -54,6 +54,7 @@ def pick(rs):
         plain = st.median(r["plain"] for r in x); build = st.median(r["build"] for r in x)
         rep = st.median(st.median(r["stream_us"][1:] or r["stream_us"]) for r in x)
         cs[k] = (rep, (build - plain) / (plain - rep) if plain > rep else 1e18)
+    if not cs: sys.exit(f"no level in the K sweep leaves more than one chunk with every result right: {sorted({r['K'] for r in rs})}")
     fast = min(cs, key=lambda k: cs[k][0]); soon = min(cs, key=lambda k: cs[k][1])
     return fast, soon
 
@@ -72,7 +73,8 @@ if not a.render_only:
         run["picked"][str(n)] = {"fastest_repair": fast, "soonest_crossover": soon}
         say(f"{n:,}: fastest repair K = {fast}, soonest crossover K = {soon}")
         ks = f"{fast},{soon}" if fast != soon else f"{fast}"
-        r92("--n", n, "--ks", ks, "--mem-ks", f"{fast},{soon}", "--out", os.path.join(OUT, f"n{n}"), "--skip-build", *q)
+        mem = ["--mem-ks", f"{fast},{soon}"] if fast != soon else ["--mem-ks", f"{fast},{fast}", "--mem-one-level"]
+        r92("--n", n, "--ks", ks, *mem, "--out", os.path.join(OUT, f"n{n}"), "--skip-build", *q)
         json.dump(run, open(os.path.join(OUT, "run.json"), "w"), indent=1)
 say("rendering")
 subprocess.run([sys.executable, os.path.join(TOOL, "render.py"), OUT], check=True)

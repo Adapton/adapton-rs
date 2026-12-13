@@ -31,7 +31,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: lscpu | grep -E 'Model name|^CPU\(s\)' || true
       - run: python3 tools/report92/run.py --n ${{ inputs.n92 }} --out report92-out
+      - name: Every result checked and right
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          bad = [l for f in glob.glob("report92-out/data/report92-*.jsonl") for l in open(f) if l.startswith("{") and '"ok"' in l and (not json.loads(l)["ok"] or json.loads(l).get("wrong"))]
+          print(len(bad), "wrong rows"); raise SystemExit(1 if bad else 0)
+          PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: report92-rust-${{ inputs.n92 }}
           path: report92-out
