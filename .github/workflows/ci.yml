@@ -1,5 +1,8 @@
 name: CI
-
+# Three jobs: the crate's tests, lints and docs (test); every result of the reports' programs checked against a sort from
+# scratch, in both of the crate's modes, timings ignored (correctness); and each report's sweeps at a small size, so
+# the scripts that make the reports' plots and tables keep working as the crate changes (reports). The reports' own
+# sizes run by hand: reports.yml.
 on:
   push:
     branches: [ "main" ]
@@ -17,12 +20,65 @@ jobs:
       - run: cargo test --all-targets
         env:
           RUST_MIN_STACK: "268435456"
+      - name: The same, in history mode
+        run: cargo test --all-targets
+        env:
+          RUST_MIN_STACK: "268435456"
+          ADAPTON_HISTORY: "1"
       - run: cargo test --doc
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo doc --no-deps
-      - name: tools/report92/run.py --quick
-        run: python3 tools/report92/run.py --quick --out report92-quick
+
+  correctness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/report95
+      - name: Report 95's agreement tests (adapton-rs and salsa against a sort from scratch), both modes
+        working-directory: tools/report95
+        run: |
+          cargo clippy --all-targets --release -- -D warnings
+          cargo test --release
+          ADAPTON_HISTORY=1 cargo test --release
+      - name: The search over small inputs that found adapton-rs 0.1.0's bug
+        working-directory: tools/report95
+        run: cargo run --release --example search_small_inputs | tee search.txt && ! grep -q wrong search.txt
+      - name: Every result of report 92's and report 95's benches checked, both modes
+        run: python3 tools/correctness.py
+
+  reports:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/report95
+      - name: Report 92, quick
+        run: python3 tools/report92/run.py --quick --out out/report92
+      - name: Report 94, quick (two sizes, K tuned at each)
+        run: python3 tools/report94/run.py --quick --skip-build --check --out out/report94
+      - name: Report 95, quick
+        working-directory: tools/report95
+        run: python3 tools/run.py --quick --out ../../out/report95
+      - name: Every result right, and every page made
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          bad = [f for f in glob.glob("out/**/*.jsonl", recursive=True) for l in open(f) if l.startswith("{") and '"ok"' in l and (not json.loads(l)["ok"] or json.loads(l).get("wrong"))]
+          pages = [p for p in ("out/report92/index.html", "out/report94/index.html", "out/report95/index.html") if not os.path.exists(p)]
+          print(len(bad), "wrong rows;", "missing pages:", pages or "none"); raise SystemExit(1 if bad or pages else 0)
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: report92-quick
-          path: report92-quick
+          name: reports-quick
+          path: out

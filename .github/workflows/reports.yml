@@ -1,0 +1,87 @@
+name: Reports
+
+# The reports' sweeps at their own sizes, on GitHub's ubuntu-latest runners, against the adapton-rs of the chosen commit:
+# report 92 (one size, tools/report92), report 94 (several sizes, K tuned at each, tools/report94) and report 95 (salsa
+# beside adapton-rs, tools/report95). Each uploads its data and its page of plots and tables; the reports' discussions
+# are written from them (matthewhammer.org/hazel/reports). Dispatch only: the larger sizes take hours.
+on:
+  workflow_dispatch:
+    inputs:
+      report:
+        description: 'which: 92, 94, 95 or all'
+        default: 'all'
+      sizes94:
+        description: 'report 94 sizes, comma separated'
+        default: '50000,100000,500000,1000000'
+      sizes95:
+        description: 'report 95 sizes, comma separated'
+        default: '50000,100000'
+      n92:
+        description: 'report 92 size'
+        default: '50000'
+
+jobs:
+  report92:
+    if: inputs.report == '92' || inputs.report == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)' || true
+      - run: python3 tools/report92/run.py --n ${{ inputs.n92 }} --out report92-out
+      - name: Every result checked and right
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          bad = [l for f in glob.glob("report92-out/data/report92-*.jsonl") for l in open(f) if l.startswith("{") and '"ok"' in l and (not json.loads(l)["ok"] or json.loads(l).get("wrong"))]
+          print(len(bad), "wrong rows"); raise SystemExit(1 if bad else 0)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report92-rust-${{ inputs.n92 }}
+          path: report92-out
+
+  report94:
+    if: inputs.report == '94' || inputs.report == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)' || true
+      - run: python3 tools/report94/run.py --sizes ${{ inputs.sizes94 }} --check --out report94-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report94-out
+          path: report94-out
+
+  report95:
+    if: inputs.report == '95' || inputs.report == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/report95
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)' || true
+      - working-directory: tools/report95
+        run: python3 tools/run.py --sizes ${{ inputs.sizes95 }} --out ../../report95-out
+      - name: Every result checked and right
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          bad = [f for f in glob.glob("report95-out/data/*.jsonl") for l in open(f) if l.startswith("{") and not json.loads(l)["ok"]]
+          print(len(bad), "wrong rows"); raise SystemExit(1 if bad else 0)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report95-out
+          path: report95-out
