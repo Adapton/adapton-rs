@@ -100,13 +100,17 @@ pub enum Action {
     ForceBegin {
         /// the thunk's body, as text
         thunk: String,
+        /// the projection, if the force is projected (module [`proj`](crate::proj)), as text
+        projection: Option<String>,
     },
     /// a completed force: the thunk and the result seen
     Force {
         /// the thunk's body, as text
         thunk: String,
-        /// the result seen, as text
+        /// the result seen (its projected part), as text
         value: String,
+        /// the projection, if any, as text
+        projection: Option<String>,
     },
     /// an allocation: what was put
     Put {
@@ -115,8 +119,10 @@ pub enum Action {
     },
     /// a cell read: the value seen
     Get {
-        /// the value seen, as text
+        /// the value seen (its projected part), as text
         value: String,
+        /// the projection, if any, as text
+        projection: Option<String>,
     },
 }
 
@@ -270,13 +276,23 @@ pub fn node_json(n: &Node) -> String {
         ),
     }
 }
-/// `fromAction`
+/// a projected edge's projection, as adapton-ml writes it (none: nothing, so a history without projections is as
+/// before)
+fn proj_json(p: &Option<String>) -> String {
+    match p {
+        None => String::new(),
+        Some(p) => format!(", \"projection\": {}", js(p)),
+    }
+}
+/// `fromAction`, with a projected edge's `"projection"`
 pub fn action_json(a: &Action) -> String {
     match a {
-        Action::Force { thunk, value } => format!("{{ \"type\": \"force\" , \"thunk\": {}, \"value\": {}}}", js(thunk), js(value)),
-        Action::ForceBegin { thunk } => format!("{{ \"type\": \"forceBegin\" , \"thunk\": {}}}", js(thunk)),
+        Action::Force { thunk, value, projection } => {
+            format!("{{ \"type\": \"force\" , \"thunk\": {}, \"value\": {}{}}}", js(thunk), js(value), proj_json(projection))
+        }
+        Action::ForceBegin { thunk, projection } => format!("{{ \"type\": \"forceBegin\" , \"thunk\": {}{}}}", js(thunk), proj_json(projection)),
         Action::Put { value } => format!("{{ \"type\": \"put\" , \"value\": {}}}", js(value)),
-        Action::Get { value } => format!("{{ \"type\": \"get\" , \"value\": {}}}", js(value)),
+        Action::Get { value, projection } => format!("{{ \"type\": \"get\" , \"value\": {}{}}}", js(value), proj_json(projection)),
     }
 }
 /// `fromEdge` (with the status, which Fumola's leaves out, last)
