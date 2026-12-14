@@ -17,6 +17,7 @@
 //! | `` `name ``, `3`, `s(t)`, `` s-`tag `` | [`sym!`]`(name)`, [`Symbol::nat`]`(3)`, [`s.call(&t)`](Symbol::call), [`s.tag("tag")`](Symbol::tag) |
 //! | `name := value` (a cell) | [`cell`]`(name, value)` |
 //! | `@c` (read a cell) | [`get`]`(&c)` |
+//! | `E[@c]`, `E[force t]` (a part: a field, an element, a key's value) | [`get_at`]`(&c, &p)`, [`force_at`]`(&t, &p)`, `p` a [`proj::Proj`] |
 //! | `c := value` (a put through a pointer) | [`put`]`(&c, value)` |
 //! | `name := thunk { body }` | [`thunk`]`(name, f, args)` |
 //! | `force t` | [`force`]`(&t)` |
@@ -74,6 +75,9 @@
 //! [`list`] (cells linked by name, with an editor) and [`level_tree`] (Pugh and Teitelbaum's level trees, the chunked
 //! merge sort with lazy merges, and demand stopped at a level boundary) are Fumola's `List` and `levelTree`, ported
 //! to this API with the same shapes and the same costs: what is constant, linear or logarithmic there is here.
+//! [`hash_trie`] (maps from symbols whose lookups are projected gets) and [`loops`] (a level tree of thunks passing a
+//! value from step to step by destination) are adapton-ml's `Hash_trie` and `Loop`, ported with the same names, shapes
+//! and order of puts, for the consensus's `typecheck` experiment.
 #![warn(missing_docs)]   // (every public item documented: CI's clippy -D warnings keeps it at 100%)
 
 use std::any::Any;
@@ -91,7 +95,10 @@ pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
 pub mod counters;
 pub mod history;
 pub mod level_tree;
+pub mod hash_trie;
 pub mod list;
+pub mod loops;
+pub mod proj;
 pub mod random;
 
 /// What the graph can hold: a cell's value, a thunk's result, a thunk's arguments. Implemented for every type with
@@ -104,6 +111,7 @@ impl<T: Clone + fmt::Debug + Eq + Hash + 'static> Data for T {}
 trait DynVal {
     fn any(&self) -> &dyn Any;
     fn eq_dyn(&self, other: &dyn DynVal) -> bool;
+    fn hash_dyn(&self, state: &mut dyn Hasher);
     fn debug(&self) -> String;
 }
 impl<T: Data> DynVal for T {
@@ -112,6 +120,9 @@ impl<T: Data> DynVal for T {
     }
     fn eq_dyn(&self, other: &dyn DynVal) -> bool {
         other.any().downcast_ref::<T>().is_some_and(|o| o == self)
+    }
+    fn hash_dyn(&self, mut state: &mut dyn Hasher) {
+        self.hash(&mut state)
     }
     fn debug(&self) -> String {
         format!("{:?}", self)
@@ -163,12 +174,36 @@ type EdgeId = u64;
 /// The first edge's id, as Fumola's.
 const FIRST_EDGE_ID: EdgeId = 1001;
 
+/// A projection on an edge (module [`proj`]): the path, and how to apply it to the type-erased value the edge's
+/// target holds (a function pointer made where that type was known).
+#[derive(Clone)]
+struct Projected {
+    path: proj::Proj,
+    apply: fn(&Val, &proj::Proj) -> Option<Val>,
+}
+impl Projected {
+    fn of<T: proj::Project>(p: &proj::Proj) -> Option<Projected> {
+        if p.is_none() {
+            None
+        } else {
+            Some(Projected { path: p.clone(), apply: proj::apply_val::<T> })
+        }
+    }
+}
+/// The part of `v` an edge with this projection sees: all of it without one; `None` when `v` has no such part.
+fn projected(p: &Option<Projected>, v: &Val) -> Option<Val> {
+    match p {
+        None => Some(v.clone()),
+        Some(p) => (p.apply)(v, &p.path),
+    }
+}
+
 #[derive(Clone)]
 enum Action {
-    /// a cell read, with the value seen
-    Get(Val),
-    /// a thunk forced, with the result seen (`None` while the force is under way: Fumola's `ForceBegin`)
-    Force(Option<Val>),
+    /// a cell read, with the value seen, projected (no projection: all of it)
+    Get(Val, Option<Projected>),
+    /// a thunk forced, with the result seen, projected (`None` while the force is under way: Fumola's `ForceBegin`)
+    Force(Option<Val>, Option<Projected>),
     /// an allocation: a put under this name, with what it put (Fumola's `Action::Put`)
     Put(Alloc),
 }
@@ -329,7 +364,7 @@ pub fn debug_recompute(name: &Symbol) -> Option<(String, String)> {
                 t.result = None;
             }
         });
-        force_named(name, None).debug()
+        force_named(name, None, None).debug()
     });
     Some((cached, again))
 }
@@ -377,10 +412,11 @@ impl Engine {
         }
     }
     fn edge_record(&self, e: &Edge) -> history::Edge {
+        let text = |p: &Option<Projected>| p.as_ref().map(|p| p.path.to_string());
         let action = match &e.action {
-            Action::Get(v) => history::Action::Get { value: v.debug() },
-            Action::Force(None) => history::Action::ForceBegin { thunk: self.show_body(&e.target) },
-            Action::Force(Some(v)) => history::Action::Force { thunk: self.show_body(&e.target), value: v.debug() },
+            Action::Get(v, p) => history::Action::Get { value: v.debug(), projection: text(p) },
+            Action::Force(None, p) => history::Action::ForceBegin { thunk: self.show_body(&e.target), projection: text(p) },
+            Action::Force(Some(v), p) => history::Action::Force { thunk: self.show_body(&e.target), value: v.debug(), projection: text(p) },
             Action::Put(a) => history::Action::Put { value: a.show() },
         };
         history::Edge {
@@ -485,7 +521,7 @@ impl Engine {
         let observed = self.readers.get(target).is_some_and(|ids| {
             ids.iter().any(|id| {
                 self.edges.get(id).is_some_and(|e| match e.action {
-                    Action::Get(_) | Action::Force(_) => true,
+                    Action::Get(..) | Action::Force(..) => true,
                     Action::Put(_) => e.source.is_some(),
                 })
             })
@@ -505,8 +541,9 @@ impl Engine {
                 let (misaligned, source) = match self.edges.get(id) {
                     Some(edge) if !edge.signaled => (
                         match &edge.action {
-                            Action::Get(seen) => !forces_only && new.is_none_or(|n| !seen.eq_dyn(&**n)),
-                            Action::Force(_) => true,
+                            // (a projected get compares only the part it projects, the projection applied to the new value)
+                            Action::Get(seen, p) => !forces_only && new.and_then(|n| projected(p, n)).is_none_or(|n| !seen.eq_dyn(&*n)),
+                            Action::Force(..) => true,
                             Action::Put(a) => !forces_only && edge.source.is_some() && now.as_ref().is_some_and(|n| !a.same(n)),
                         },
                         edge.source.clone(),
@@ -696,22 +733,58 @@ pub fn put<T: Data>(c: &Cell<T>, value: T) {
     stat(|s| s.puts += 1);
 }
 
+/// A handle to the cell named `name`, its full name (not taken within the current space), without a put: for a cell
+/// whose name is known before anything is put in it, as a destination is (adapton-ml's `cell_at`).
+pub fn cell_at<T>(name: Symbol) -> Cell<T> {
+    Cell { name, _t: PhantomData }
+}
+
 /// Read a cell (Fumola: `@c`), recording the read as an edge of the current thunk (or of the top level).
 pub fn get<T: Data>(c: &Cell<T>) -> T {
+    let v = get_val(&c.name, None);
+    downcast(&v, "cell", &c.name)
+}
+
+/// The part `p` of what a cell holds (module [`proj`]): Fumola's `E[@c]` for the projection `E`. The read's edge
+/// depends on that part alone, so a put that leaves it unchanged signals nothing through this edge. The part is handed
+/// back as a `U`, the part's own type (or a [`proj::Part`]); a key's lookup gives an `Option<proj::Part>`. Panics if
+/// the value has no such part.
+pub fn get_at<T: proj::Project, U: Data>(c: &Cell<T>, p: &proj::Proj) -> U {
+    let v = get_val(&c.name, Projected::of::<T>(p));
+    downcast_part(&v, "cell", &c.name)
+}
+
+fn get_val(name: &Symbol, p: Option<Projected>) -> Val {
     let v = with(|e| {
         e.meta += 1;
-        let v = match e.nodes.get(&c.name) {
+        let v = match e.nodes.get(name) {
             Some(Node::Cell(v)) => v.clone(),
-            Some(Node::Thunk(_)) => panic!("adapton_rs: get of `{}`, a thunk; force it", c.name),
-            None => panic!("adapton_rs: get of `{}`, which no cell is named", c.name),
+            Some(Node::Thunk(_)) => panic!("adapton_rs: get of `{}`, a thunk; force it", name),
+            None => panic!("adapton_rs: get of `{}`, which no cell is named", name),
+        };
+        let part = match projected(&p, &v) {
+            Some(x) => x,
+            None => panic!("adapton_rs: get of `{}`: no part {}", name, p.as_ref().map(|p| p.path.to_string()).unwrap_or_default()),
         };
         let m = e.meta;
-        let id = e.new_edge(c.name.clone(), m, Action::Get(v.clone()), None);
+        let id = e.new_edge(name.clone(), m, Action::Get(part.clone(), p), None);
         e.ev(history::Event::AddEdge(id));
-        v
+        part
     });
     stat(|s| s.gets += 1);
-    downcast(&v, "cell", &c.name)
+    v
+}
+
+/// A projected part as a `U`: the part's own type, or a [`proj::Part`] holding it.
+fn downcast_part<U: Data>(v: &Val, what: &str, name: &Symbol) -> U {
+    if let Some(x) = v.any().downcast_ref::<U>() {
+        return x.clone();
+    }
+    let part = proj::Part(v.clone());
+    match (&part as &dyn Any).downcast_ref::<U>() {
+        Some(x) => x.clone(),
+        None => downcast(v, what, name),
+    }
 }
 
 /// Put a thunk named `name` in the current space (Fumola: `name := thunk { body }`): forcing it runs `f(&args)` within
@@ -730,9 +803,23 @@ pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T
 
 /// Force a thunk (Fumola: `force t`): its result, computed now, repaired, or reused, and the force recorded as an edge.
 pub fn force<T: Data>(t: &Thunk<T>) -> T {
-    let v = force_named(&t.name, None);
+    let v = force_named(&t.name, None, None);
     stat(|s| s.forces += 1);
     downcast(&v, "thunk", &t.name)
+}
+
+/// The part `p` of a thunk's result (module [`proj`]): Fumola's `E[force t]` for the projection `E`. The result is
+/// computed, repaired or reused as by [`force`], but the edge depends on that part alone, so a repair that finds the
+/// part unchanged stops here. The part is handed back as a `U`, as [`get_at`] does. Panics if the result has no such
+/// part.
+pub fn force_at<T: proj::Project, U: Data>(t: &Thunk<T>, p: &proj::Proj) -> U {
+    let pr = Projected::of::<T>(p);
+    let v = force_named(&t.name, None, pr.clone());
+    stat(|s| s.forces += 1);
+    match projected(&pr, &v) {
+        Some(x) => downcast_part(&x, "thunk", &t.name),
+        None => panic!("adapton_rs: force of `{}`: no part {}", t.name, p),
+    }
 }
 
 /// Put a thunk and force it (Fumola: `force (name := thunk { body })`), the common case of a named, memoized call.
@@ -871,7 +958,7 @@ enum Start {
 /// of its edges, by that edge (`repairing`), as Fumola's `force_begin`. The meta-time ticks. A cached result whose
 /// trace holds no signaled edge is the answer (`ForceBegin` with its meta-time, then `ForceEnd`); one whose trace does
 /// is repaired first (`RepairBegin`); no result, the thunk is evaluated (`ForceBegin` as a miss).
-fn force_named(id: &Symbol, repairing: Option<EdgeId>) -> Val {
+fn force_named(id: &Symbol, repairing: Option<EdgeId>, proj: Option<Projected>) -> Val {
     let start = with(|e| {
         e.meta += 1;
         let t = match e.nodes.get(id) {
@@ -885,7 +972,10 @@ fn force_named(id: &Symbol, repairing: Option<EdgeId>) -> Val {
                 let eid = match repairing {
                     Some(x) => x,
                     // (as Fumola's: the edge of a force that finds a result is made with no AddEdge event)
-                    None => e.new_edge(id.clone(), m, Action::Force(Some(r.clone())), None),
+                    None => {
+                        let seen = projected(&proj, r).unwrap_or_else(|| r.clone());
+                        e.new_edge(id.clone(), m, Action::Force(Some(seen), proj), None)
+                    }
                 };
                 e.ev(history::Event::ForceBegin(eid, Some(t.result_meta)));
                 if !e.thunk_dirty(id) {
@@ -904,7 +994,7 @@ fn force_named(id: &Symbol, repairing: Option<EdgeId>) -> Val {
                 let eid = match repairing {
                     Some(x) => x,
                     None => {
-                        let x = e.new_edge(id.clone(), m, Action::Force(None), None);
+                        let x = e.new_edge(id.clone(), m, Action::Force(None, proj), None);
                         e.ev(history::Event::AddEdge(x));
                         x
                     }
@@ -953,15 +1043,18 @@ fn repair(id: &Symbol, nid: history::NodeId, demand: EdgeId, trace: &[EdgeId]) -
             }
             let holds = match &edge.action {
                 Action::Put(a) => with(|e| e.nodes.get(&edge.target).is_some_and(|n| a.same(n))),
-                Action::Get(seen) => with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Cell(now)) if now.eq_dyn(&**seen))),
-                Action::Force(Some(seen)) => {
+                Action::Get(seen, p) => with(|e| match e.nodes.get(&edge.target) {
+                    Some(Node::Cell(now)) => projected(p, now).is_some_and(|x| x.eq_dyn(&**seen)),
+                    _ => false,
+                }),
+                Action::Force(Some(seen), p) => {
                     let exists = with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Thunk(_))));
                     exists && {
-                        let v = force_named(&edge.target, Some(*eid));
-                        v.eq_dyn(&**seen) && !with(|e| e.thunk_dirty(&edge.target))
+                        let v = force_named(&edge.target, Some(*eid), None);
+                        projected(p, &v).is_some_and(|x| x.eq_dyn(&**seen)) && !with(|e| e.thunk_dirty(&edge.target))
                     }
                 }
-                Action::Force(None) => false,
+                Action::Force(None, _) => false,
             };
             if !holds {
                 misaligned = true;
@@ -1050,7 +1143,11 @@ fn evaluate(id: &Symbol, demand: EdgeId) -> Val {
         e.log_node(id, frame.version);
         e.ev(history::Event::ForceEnd(demand));
         if let Some(edge) = e.edges.get_mut(&demand) {
-            edge.action = Action::Force(Some(v.clone()));
+            let p = match &edge.action {
+                Action::Force(_, p) => p.clone(),
+                _ => None,
+            };
+            edge.action = Action::Force(Some(projected(&p, &v).unwrap_or_else(|| v.clone())), p);
             edge.meta_times = (frame.meta_begin, m);
             edge.signaled = false;
         }

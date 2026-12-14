@@ -59,6 +59,20 @@ sort with the balanced cut and lazy merges; demand stopped at a level boundary) 
 ported with the same names, shapes and costs. Symbols hash exactly as Fumola's do, so the same input gives the same
 levels, chunks and trees in both.
 
+For the second consensus experiment, `typecheck` (a toy of Hazel report 98's statics kept up to date across edits),
+three pieces follow [adapton-ml](https://github.com/Adapton/adapton-ml)'s (Adapton/adapton-ml#3), with the same names,
+shapes and order of puts:
+
+- **projections** (`proj`, `get_at`, `force_at`): an edge that depends on part of a value, a path of steps (`.i`,
+  `[i]`, `{k}`, several at once) kept as data on the edge. Signaling applies it to the new value and marks the edge
+  only if that part changed; a repair compares the projected parts. A type says how its parts are reached by
+  implementing `proj::Project`.
+- **hash tries** (`hash_trie`): persistent maps from symbols whose nodes are cells named by version and path, each
+  keeping its subtree's size; the empty map built whole to a fixed depth; lookups by projected gets, so a binding
+  beside a key signals its lookups nothing.
+- **loops** (`loops::Loop`): a level tree of thunks over a sequence of steps, each step putting its value in a
+  destination cell for the next, chunked at whole level K; an edit is repaired along one path of the tree.
+
 ## Hazel report 92, in Rust
 
 [Hazel report 92](https://matthewhammer.org/hazel/reports/092/) measures Fumola's demand-driven sort when a program
