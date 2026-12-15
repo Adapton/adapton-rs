@@ -90,7 +90,7 @@ impl Symbol {
     /// This symbol with a tag (Fumola: `` s-`tag ``, printed `s-tag`): a fresh name derived from this one, as a
     /// thunk's helpers are named.
     pub fn tag(&self, tag: &str) -> Symbol {
-        Symbol::new(Kind::Tag(self.clone(), Symbol::text(tag)))
+        Symbol::new(Kind::Tag(self.clone(), tag_text(tag)))
     }
     /// What the symbol is made of.
     pub fn kind(&self) -> &Kind {
@@ -110,6 +110,26 @@ impl Symbol {
     pub fn whole_level(&self) -> u64 {
         self.level() / LEVEL_UNIT
     }
+}
+
+thread_local! {
+    /// the tags' text symbols made so far (a program names helpers with a few fixed tags, "rec1", "leaf", "value"):
+    /// each made once and shared by every symbol tagged with it, not a text and a symbol allocated per tagged name
+    static TAGS: std::cell::RefCell<Vec<Symbol>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The text symbol for a tag: one of the tags made so far, or a new one (kept, up to 64 tags).
+fn tag_text(tag: &str) -> Symbol {
+    TAGS.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some(s) = t.iter().find(|s| matches!(&s.0.kind, Kind::Text(x) if &**x == tag)) {
+            return s.clone();
+        }
+        let s = Symbol::text(tag);
+        if t.len() < 64 {
+            t.push(s.clone());
+        }
+        s
+    })
 }
 
 /// One whole level in [`Symbol::level`]'s units (Fumola: `262144`).
