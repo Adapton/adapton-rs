@@ -921,8 +921,8 @@ pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
 // ---- timed spans: where the clock starts and stops, part of the standard's histories
 
 thread_local! {
-    /// the open spans, the innermost last, each with its start
-    static SPAN_OPEN: RefCell<Vec<(String, std::time::Instant)>> = const { RefCell::new(Vec::new()) };
+    /// the open spans, the innermost last, each with its start and the counts at its start
+    static SPAN_OPEN: RefCell<Vec<(String, std::time::Instant, [u64; 6])>> = const { RefCell::new(Vec::new()) };
     /// the spans ended since [`take_spans`] last ran, in order, each with its time
     static SPAN_DONE: RefCell<Vec<(String, std::time::Duration)>> = const { RefCell::new(Vec::new()) };
 }
@@ -932,16 +932,26 @@ thread_local! {
 /// performance mode only the clock is read.
 pub fn time_begin(label: &str) {
     with(|e| e.ev(history::Event::TimeBegin(label.to_string())));
-    SPAN_OPEN.with(|o| o.borrow_mut().push((label.to_string(), std::time::Instant::now())));
+    let c = count_vector();
+    SPAN_OPEN.with(|o| o.borrow_mut().push((label.to_string(), std::time::Instant::now(), c)));
 }
 
-/// The span named `label`, the innermost open one, ends (adapton-ml's `Engine.time_end`, Fumola: `A.timeEnd`). Panics
-/// if it is not the innermost open span.
+/// the counts so far, in the order a span's end logs them: puts, gets, forces, misses, re-evaluations, reuses
+fn count_vector() -> [u64; 6] {
+    let s = stats();
+    [s.puts, s.gets, s.forces, s.misses, s.reevaluations, s.reuses]
+}
+
+/// The span named `label`, the innermost open one, ends (adapton-ml's `Engine.time_end`, Fumola: `A.timeEnd`). Its
+/// `timeEnd` event carries what the engine counted within the span (zeros in Timing mode, which counts nothing).
+/// Panics if it is not the innermost open span.
 pub fn time_end(label: &str) {
     let t = std::time::Instant::now();
-    with(|e| e.ev(history::Event::TimeEnd(label.to_string())));
-    let (l, t0) = SPAN_OPEN.with(|o| o.borrow_mut().pop()).unwrap_or_else(|| panic!("time_end {}: no open span", label));
+    let (l, t0, c0) = SPAN_OPEN.with(|o| o.borrow_mut().pop()).unwrap_or_else(|| panic!("time_end {}: no open span", label));
     assert_eq!(l, label, "time_end {}: not the innermost open span", label);
+    let c = count_vector();
+    let d: [u64; 6] = std::array::from_fn(|i| c[i] - c0[i]);
+    with(|e| e.ev(history::Event::TimeEnd(label.to_string(), d)));
     SPAN_DONE.with(|d| d.borrow_mut().push((l, t - t0)));
 }
 
