@@ -206,9 +206,10 @@ thread_local! {
     /// the projections made so far whose paths are short runs of fields and indices (a hash trie's branch, a tuple's
     /// component), each made once and shared by every edge that projects it: by the type's function and the path packed
     /// in a word
-    static PROJECTED: RefCell<std::collections::HashMap<(usize, u64), Rc<Projected>, std::hash::BuildHasherDefault<FxHasher>>> =
-        RefCell::new(Default::default());
+    static PROJECTED: RefCell<ProjectedTable> = RefCell::new(Default::default());
 }
+/// The projections made so far, by their type's projecting function and their packed path.
+type ProjectedTable = std::collections::HashMap<(usize, u64), Rc<Projected>, std::hash::BuildHasherDefault<FxHasher>>;
 /// FxHash (rustc's): a multiply and a rotate a word, for the projections' table, whose keys are two words
 #[derive(Default)]
 struct FxHasher(u64);
