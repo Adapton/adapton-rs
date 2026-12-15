@@ -346,8 +346,6 @@ struct Slot {
     dead: u32,
     /// (history) the meta-time of the name's newest version (0 before one)
     version: u64,
-    /// (performance mode) the top level's newest edge to this name: the only one that matters
-    top: ERef,
 }
 
 #[derive(Clone)]
@@ -478,7 +476,7 @@ impl Engine {
             return s;
         }
         let s = self.slots.len() as SlotId;
-        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0, version: 0, top: NO_EDGE });
+        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0, version: 0 });
         self.index.insert(name.clone(), s);
         s
     }
@@ -591,21 +589,21 @@ impl Engine {
             }
         };
         self.live_edges += 1;
-        match self.stack.last_mut() {
-            Some(frame) => frame.trace.push(r),
-            // (performance mode) the top level's newest edge to each target replaces the earlier ones; history mode keeps
-            // them all, as Fumola's does
-            None if !self.history_on => {
-                let old = std::mem::replace(&mut self.slots[target as usize].top, r);
-                if old != NO_EDGE {
-                    self.remove_edge(old);
-                }
-            }
-            None => {}
+        // (history mode: every top-level edge kept, as Fumola's; performance mode makes none, see `observing`)
+        if let Some(frame) = self.stack.last_mut() {
+            frame.trace.push(r);
         }
         self.slots[target as usize].readers.push(r);
         self.log_edge(r);
         r
+    }
+    /// (performance mode) The top level reads as Incremental's observers do (adapton-ml's `observing`): a get or force
+    /// there records no edge. Its edges could only be signaled, never repaired (no thunk holds them), and performance
+    /// mode keeps no history to show them in: before, it kept the top level's newest edge to each target, each get
+    /// there making one and removing the one before. A force there runs on [`NO_EDGE`], in no trace and no reader list.
+    /// History mode keeps every top-level edge, as Fumola's does.
+    fn observing(&self) -> bool {
+        self.stack.is_empty() && !self.history_on
     }
     /// whether the thunk in slot `s` has a signaled edge in its trace
     fn thunk_dirty(&self, s: SlotId) -> bool {
@@ -929,10 +927,12 @@ fn get_val(name: &Symbol, p: Option<Projected>) -> Val {
             Some(x) => x,
             None => panic!("adapton_rs: get of `{}`: no part {}", name, p.as_ref().map(|p| p.path.to_string()).unwrap_or_default()),
         };
-        let m = e.meta;
-        let r = e.new_edge(s.unwrap(), m, Action::Get(part.clone(), p), None);
-        let eid = e.eid(r);
-        e.ev(history::Event::AddEdge(eid));
+        if !e.observing() {
+            let m = e.meta;
+            let r = e.new_edge(s.unwrap(), m, Action::Get(part.clone(), p), None);
+            let eid = e.eid(r);
+            e.ev(history::Event::AddEdge(eid));
+        }
         part
     });
     stat(|s| s.gets += 1);
@@ -1153,7 +1153,7 @@ pub fn reset_stats() {
 pub struct GraphSize {
     /// cells and thunks, one per name
     pub nodes: usize,
-    /// edges, in thunks' traces and the top level's
+    /// edges, in thunks' traces (and, in history mode, the top level's)
     pub edges: usize,
     /// live entries of the slots' reader lists (one per edge)
     pub readers: usize,
@@ -1201,6 +1201,7 @@ fn force_slot(s: SlotId, repairing: Option<ERef>, proj: Option<Projected>) -> Va
             Some(r) => {
                 let eid = match repairing {
                     Some(x) => x,
+                    None if e.observing() => NO_EDGE,
                     // (as Fumola's: the edge of a force that finds a result is made with no AddEdge event)
                     None => {
                         let seen = projected(&proj, &r).unwrap_or_else(|| r.clone());
@@ -1228,6 +1229,7 @@ fn force_slot(s: SlotId, repairing: Option<ERef>, proj: Option<Projected>) -> Va
             None => {
                 let eid = match repairing {
                     Some(x) => x,
+                    None if e.observing() => NO_EDGE,
                     None => {
                         let x = e.new_edge(s, m, Action::Force(None, proj), None);
                         let id = e.eid(x);
