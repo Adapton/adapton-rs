@@ -370,7 +370,8 @@ struct Frame {
     version: u64,
     /// (history) the meta-time the evaluation began at
     meta_begin: u64,
-    trace: Vec<ERef>,
+    /// where its edges begin in `Engine::trace_buf`: they are `trace_buf[fstart..]`
+    fstart: usize,
     saved_space: Option<Symbol>,
     /// (performance mode) its previous trace, its edges pending reuse
     old: Rc<[ERef]>,
@@ -418,6 +419,9 @@ struct Engine {
     live_edges: usize,
     next_edge: EdgeId,
     stack: Vec<Frame>,
+    /// the running thunks' edges so far, as a stack: each frame's from its `fstart` on, the innermost frame's last (a
+    /// thunk's trace is copied out of it when its evaluation ends: no vector per evaluation, grown and dropped)
+    trace_buf: Vec<ERef>,
     space: Option<Symbol>,
     /// the meta-time: one more at each put, poke, get, force, end of an evaluation and re-evaluation, as Fumola's
     meta: u64,
@@ -439,6 +443,7 @@ impl Default for Engine {
             live_edges: 0,
             next_edge: FIRST_EDGE_ID,
             stack: vec![],
+            trace_buf: vec![],
             space: None,
             meta: 0,
             history_on: history_env(),
@@ -642,7 +647,7 @@ impl Engine {
             self.live_edges += 1;
             let t = &mut self.slots[target as usize];
             t.dead = t.dead.saturating_sub(1);
-            self.stack.last_mut().unwrap().trace.push(r);
+            self.trace_buf.push(r);
             return r;
         }
         let (source, source_meta) = match self.stack.last() {
@@ -670,8 +675,8 @@ impl Engine {
         };
         self.live_edges += 1;
         // (history mode: every top-level edge kept, as Fumola's; performance mode makes none, see `observing`)
-        if let Some(frame) = self.stack.last_mut() {
-            frame.trace.push(r);
+        if !self.stack.is_empty() {
+            self.trace_buf.push(r);
         }
         self.slots[target as usize].readers.push(r);
         self.log_edge(r);
@@ -1527,7 +1532,8 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
         let saved_space = std::mem::replace(&mut e.space, space);
         let version = e.version(s);
         let meta_begin = e.meta;
-        e.stack.push(Frame { node: s, version, meta_begin, trace: vec![], saved_space, old, opos: 0 });
+        let fstart = e.trace_buf.len();
+        e.stack.push(Frame { node: s, version, meta_begin, fstart, saved_space, old, opos: 0 });
         body
     });
     let v = body.run();
@@ -1539,7 +1545,8 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
         for r in frame.old.iter() {
             e.unpend(*r);
         }
-        let trace: Rc<[ERef]> = Rc::from(frame.trace);
+        let trace: Rc<[ERef]> = Rc::from(&e.trace_buf[frame.fstart..]);
+        e.trace_buf.truncate(frame.fstart);
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             t.result = Some(v.clone());
             t.trace = trace.clone();
