@@ -77,7 +77,9 @@
 //! to this API with the same shapes and the same costs: what is constant, linear or logarithmic there is here.
 //! [`hash_trie`] (maps from symbols whose lookups are projected gets) and [`loops`] (a level tree of thunks passing a
 //! value from step to step by destination) are adapton-ml's `Hash_trie` and `Loop`, ported with the same names, shapes
-//! and order of puts, for the consensus's `typecheck` experiment.
+//! and order of puts, for the consensus's `typecheck` experiment. [`list_tree`] (a list of named cells as a chunked
+//! level tree, and that tree as the merge sort's output tree, each a DCG, with edits on the tree itself) is adapton-ml's `List_tree`, ported the
+//! same way, for the consensus's `listtree-*` experiments.
 #![warn(missing_docs)]   // (every public item documented: CI's clippy -D warnings keeps it at 100%)
 
 use std::any::Any;
@@ -97,6 +99,7 @@ pub mod history;
 pub mod level_tree;
 pub mod hash_trie;
 pub mod list;
+pub mod list_tree;
 pub mod loops;
 pub mod proj;
 pub mod random;
@@ -239,6 +242,31 @@ impl Alloc {
 thread_local! {
     /// (history mode) set by `set_history_mode`; else ADAPTON_HISTORY=1 says, read once per thread
     static HISTORY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// whether the statistics (and [`counters`]) are counted: in every mode but [`Mode::Timing`]
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The engine's mode (adapton-ml's `Engine.mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// For timing alone: no history, and no counts either (the statistics and [`counters`] stay at zero), so a time
+    /// measured in it includes no counting.
+    Timing,
+    /// No history; the statistics counted (puts, gets, forces, misses, re-evaluations, reuses). The default.
+    Performance,
+    /// The statistics and the whole history, for the standard (the default when ADAPTON_HISTORY=1).
+    History,
+}
+
+/// Choose the engine's mode for this thread, and start the engine afresh in it ([`reset`]).
+pub fn set_mode(m: Mode) {
+    set_history_mode(m == Mode::History);
+    COUNTING.with(|c| c.set(m != Mode::Timing));
+}
+
+/// Whether the statistics are counted: in every mode but [`Mode::Timing`].
+pub fn counting() -> bool {
+    COUNTING.with(|c| c.get())
 }
 fn history_env() -> bool {
     HISTORY.with(|h| match h.get() {
@@ -377,6 +405,9 @@ fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
     ENGINE.with(|e| f(&mut e.borrow_mut()))
 }
 fn stat(f: impl FnOnce(&mut Stats)) {
+    if !COUNTING.with(|c| c.get()) {
+        return;
+    }
     STATS.with(|s| {
         let mut x = s.get();
         f(&mut x);
@@ -726,6 +757,12 @@ pub fn cell<T: Data>(name: Symbol, value: T) -> Cell<T> {
     Cell { name: id, _t: PhantomData }
 }
 
+/// The thunk named `name` alone, its full name (not taken within the current space), without a put (adapton-ml's
+/// `thunk_at`): for a thunk made once outside any space and referred to by name, as a stream's end `(nilChunks)` is.
+pub fn thunk_at<T>(name: Symbol) -> Thunk<T> {
+    Thunk { name, _t: PhantomData }
+}
+
 /// Put a new value in a cell through its handle (Fumola: `c := value`, with `c` a pointer): nothing changes if the
 /// value is equal to the one there; otherwise everything that read the cell is marked for repair.
 pub fn put<T: Data>(c: &Cell<T>, value: T) {
@@ -881,6 +918,56 @@ pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+// ---- timed spans: where the clock starts and stops, part of the standard's histories
+
+thread_local! {
+    /// the open spans, the innermost last, each with its start and the counts at its start
+    static SPAN_OPEN: RefCell<Vec<(String, std::time::Instant, [u64; 6])>> = const { RefCell::new(Vec::new()) };
+    /// the spans ended since [`take_spans`] last ran, in order, each with its time
+    static SPAN_DONE: RefCell<Vec<(String, std::time::Duration)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A timed span begins (adapton-ml's `Engine.time_begin`, Fumola: `A.timeBegin`). In history mode, a `timeBegin`
+/// event at this place in the history, taking no meta-time, so that the standard holds where each span begins; in
+/// performance mode only the clock is read.
+pub fn time_begin(label: &str) {
+    with(|e| e.ev(history::Event::TimeBegin(label.to_string())));
+    let c = count_vector();
+    SPAN_OPEN.with(|o| o.borrow_mut().push((label.to_string(), std::time::Instant::now(), c)));
+}
+
+/// the counts so far, in the order a span's end logs them: puts, gets, forces, misses, re-evaluations, reuses
+fn count_vector() -> [u64; 6] {
+    let s = stats();
+    [s.puts, s.gets, s.forces, s.misses, s.reevaluations, s.reuses]
+}
+
+/// The span named `label`, the innermost open one, ends (adapton-ml's `Engine.time_end`, Fumola: `A.timeEnd`). Its
+/// `timeEnd` event carries what the engine counted within the span (zeros in Timing mode, which counts nothing).
+/// Panics if it is not the innermost open span.
+pub fn time_end(label: &str) {
+    let t = std::time::Instant::now();
+    let (l, t0, c0) = SPAN_OPEN.with(|o| o.borrow_mut().pop()).unwrap_or_else(|| panic!("time_end {}: no open span", label));
+    assert_eq!(l, label, "time_end {}: not the innermost open span", label);
+    let c = count_vector();
+    let d: [u64; 6] = std::array::from_fn(|i| c[i] - c0[i]);
+    with(|e| e.ev(history::Event::TimeEnd(label.to_string(), d)));
+    SPAN_DONE.with(|d| d.borrow_mut().push((l, t - t0)));
+}
+
+/// `f()` as a timed span named `label`.
+pub fn timed<R>(label: &str, f: impl FnOnce() -> R) -> R {
+    time_begin(label);
+    let r = f();
+    time_end(label);
+    r
+}
+
+/// The spans ended since the last call, in order, each with its time; then forgotten.
+pub fn take_spans() -> Vec<(String, std::time::Duration)> {
+    SPAN_DONE.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
 /// Start the engine afresh: no nodes, no edges, no history (Fumola: `A.reset()`). Statistics are kept;
 /// [`reset_stats`] clears them.
 pub fn reset() {
@@ -891,6 +978,7 @@ pub fn reset() {
 /// ([`reset`]). Without a call, ADAPTON_HISTORY=1 says.
 pub fn set_history_mode(on: bool) {
     HISTORY.with(|h| h.set(Some(on)));
+    COUNTING.with(|c| c.set(true));
     reset();
 }
 

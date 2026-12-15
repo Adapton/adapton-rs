@@ -70,6 +70,12 @@ pub enum Event {
     RepairEnd(NodeId, RepairOutcome),
     /// a repair found this edge consistent again
     EdgeAligned(EdgeId),
+    /// a timed span begins here ([`time_begin`](crate::time_begin)): where the clock starts, placed in the history so
+    /// that every implementation times the same span; it takes no meta-time
+    TimeBegin(String),
+    /// the timed span ends here, with what the engine counted within it: puts, gets, forces, misses, re-evaluations
+    /// and reuses, in that order (the standard's third part)
+    TimeEnd(String, [u64; 6]),
 }
 
 /// A node as it stood (Fumola: `Node`).
@@ -257,6 +263,12 @@ pub fn event_json(e: &EventItem) -> String {
             }
         ),
         Event::EdgeAligned(x) => format!(", \"type\": \"edgeAligned\", \"edgeId\": {}", edge_id_json(*x)),
+        Event::TimeBegin(l) => format!(", \"type\": \"timeBegin\", \"span\": {}", js(l)),
+        Event::TimeEnd(l, c) => format!(
+            ", \"type\": \"timeEnd\", \"span\": {}, \"counts\": [{}]",
+            js(l),
+            c.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")
+        ),
     };
     format!("{{ \"metaTime\":{}{}}}", e.meta_time, body)
 }
