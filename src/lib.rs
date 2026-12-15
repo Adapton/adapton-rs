@@ -89,8 +89,6 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-
-
 mod symbol;
 pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
 
@@ -476,8 +474,7 @@ struct Frame {
 }
 
 /// The hasher of the table from names to slots: a symbol carries its hash (SipHash over its printed form, made once),
-/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it (adapton-ml's
-/// open addressing with each entry's hash beside it, 91d6467, is what std's table already does).
+/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it.
 #[derive(Default)]
 struct SymHasher(u64);
 impl Hasher for SymHasher {
@@ -791,7 +788,7 @@ impl Engine {
         self.log_edge(r);
         r
     }
-    /// (performance mode, adapton-ml's 4896a82) a pending edge of the running frame, taken up again by a new access to
+    /// (performance mode) a pending edge of the running frame, taken up again by a new access to
     /// the same target: the next one, or the one after it (one access dropped)
     fn reusable(&mut self, target: SlotId) -> Option<ERef> {
         let f = self.stack.last_mut()?;
@@ -842,8 +839,7 @@ impl Engine {
     }
     /// (performance mode) The top level reads as Incremental's observers do (adapton-ml's `observing`): a get or force
     /// there records no edge. Its edges could only be signaled, never repaired (no thunk holds them), and performance
-    /// mode keeps no history to show them in: before, it kept the top level's newest edge to each target, each get
-    /// there making one and removing the one before. A force there runs on [`NO_EDGE`], in no trace and no reader list.
+    /// mode keeps no history to show them in. A force there runs on [`NO_EDGE`], in no trace and no reader list.
     /// History mode keeps every top-level edge, as Fumola's does.
     fn observing(&self) -> bool {
         self.stack.is_empty() && !self.history_on
@@ -903,7 +899,7 @@ impl Engine {
     /// from the node a put changed, mark each reader edge that is not already marked and whose recorded action is
     /// misaligned with the new contents, then go on through each marked edge's source. A `Get` is misaligned only when
     /// the value it saw differs from the new one; a force always is; an allocation (Nominal Adapton's dirtied
-    /// allocation edges, ^ticket(1048)) when what it allocated is not what the name holds now, unless the top level
+    /// allocation edges) when what it allocated is not what the name holds now, unless the top level
     /// made it. Past the first hop only forces are followed: a marked edge's source is a thunk whose *result* may now
     /// differ, and only its forcers observed that. An edge already marked stops the walk.
     fn signal(&mut self, target: SlotId, new: Option<&Val>, from: history::NodeId) {

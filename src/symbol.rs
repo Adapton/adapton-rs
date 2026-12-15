@@ -43,7 +43,7 @@ pub enum Kind {
 fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
     match kind {
         Kind::Nat(n) => {
-            // (its decimal digits written into a buffer on the stack, not a fresh String: adapton-ml's d9c2bb6)
+            // (its decimal digits written into a buffer on the stack, not a fresh String)
             let mut buf = [0u8; 20];
             let mut i = buf.len();
             let mut x = *n;
