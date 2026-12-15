@@ -1,0 +1,3 @@
+# A Symbol caches the engine's slot for its name (symbol.rs). The cache is no part of its equality, hash or order, so
+# a Symbol is a sound map key: clippy's mutable_key_type has nothing to report.
+ignore-interior-mutability = ["adapton_rs::symbol::Symbol", ".."]

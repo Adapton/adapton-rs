@@ -12,6 +12,11 @@ use std::rc::Rc;
 /// A name: a natural number, a piece of text, or one symbol applied to another.
 ///
 /// Cheap to clone (a reference count). Equal symbols have equal hashes and equal [levels](Symbol::level).
+///
+/// A symbol also remembers where the engine last found its name's node, so that a handle reaches its node without a
+/// table lookup. That is a cache, no part of a symbol's equality, hash or order, and a symbol is a sound map key; but
+/// clippy's `mutable_key_type` sees the cache. A crate that keys maps by `Symbol` and runs clippy lists
+/// `"adapton_rs::symbol::Symbol"` under `ignore-interior-mutability` in its `clippy.toml`, as this one does.
 #[derive(Clone)]
 pub struct Symbol(Rc<Node>);
 
