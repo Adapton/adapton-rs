@@ -334,8 +334,6 @@ struct ThunkNode {
     body: Rc<dyn Body>,
     space: Option<Symbol>,
     result: Option<Val>,
-    /// (history) the meta-time the result was made at
-    result_meta: u64,
     trace: Rc<[ERef]>,
 }
 
@@ -354,8 +352,15 @@ struct Slot {
     node: Option<Node>,
     readers: Vec<ERef>,
     dead: u32,
-    /// (history) the meta-time of the name's newest version (0 before one)
+}
+
+/// (history) what only history mode logs of a slot: kept apart (in `Engine::shist`, beside the slot's index)
+#[derive(Clone, Default)]
+struct SlotHist {
+    /// the meta-time of the name's newest version (0 before one)
     version: u64,
+    /// the meta-time its thunk's result was made at
+    result_meta: u64,
 }
 
 #[derive(Clone)]
@@ -398,6 +403,8 @@ type SlotIndex = std::collections::HashMap<Symbol, SlotId, std::hash::BuildHashe
 #[derive(Clone)]
 struct Engine {
     slots: Vec<Slot>,
+    /// (history) each slot's history-only fields, by its index
+    shist: Vec<SlotHist>,
     /// each name's slot
     index: SlotIndex,
     edges: Vec<Edge>,
@@ -423,6 +430,7 @@ impl Default for Engine {
     fn default() -> Engine {
         Engine {
             slots: vec![],
+            shist: vec![],
             index: SlotIndex::default(),
             edges: vec![],
             hist: vec![],
@@ -514,9 +522,27 @@ impl Engine {
             return s;
         }
         let s = self.slots.len() as SlotId;
-        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0, version: 0 });
+        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0 });
+        if self.history_on {
+            self.shist.push(SlotHist::default());
+        }
         self.index.insert(name.clone(), s);
         s
+    }
+    /// (history) the meta-time of the name's newest version (0 before one, and in performance mode)
+    fn version(&self, s: SlotId) -> u64 {
+        if self.history_on {
+            self.shist[s as usize].version
+        } else {
+            0
+        }
+    }
+    fn result_meta(&self, s: SlotId) -> u64 {
+        if self.history_on {
+            self.shist[s as usize].result_meta
+        } else {
+            0
+        }
     }
     fn node(&self, s: SlotId) -> Option<&Node> {
         self.slots[s as usize].node.as_ref()
@@ -551,7 +577,7 @@ impl Engine {
         }
     }
     fn node_id(&self, s: SlotId) -> history::NodeId {
-        history::NodeId { space: Some(self.name(s).clone()), meta_time: self.slots[s as usize].version }
+        history::NodeId { space: Some(self.name(s).clone()), meta_time: self.version(s) }
     }
     fn show_body(&self, s: SlotId) -> String {
         match self.node(s) {
@@ -594,7 +620,7 @@ impl Engine {
                     body: t.body.show(),
                     trace: t.trace.iter().map(|r| self.hist[r.idx as usize].id).collect(),
                     space: t.space.clone(),
-                    result: t.result.as_ref().map(|r| (t.result_meta, r.debug())),
+                    result: t.result.as_ref().map(|r| (self.result_meta(s), r.debug())),
                 },
                 None => return,
             };
@@ -843,7 +869,7 @@ impl Engine {
                 eprintln!("put {id}: same, kept");
             }
             if records_alloc {
-                let v = self.slots[s as usize].version;
+                let v = self.version(s);
                 let e = self.new_edge(s, v, Action::Put(Alloc::of(&node)), None);
                 let eid = self.eid(e);
                 self.ev(history::Event::AddEdge(eid));
@@ -877,7 +903,7 @@ impl Engine {
         }
         self.slots[s as usize].node = Some(node);
         if self.history_on {
-            self.slots[s as usize].version = self.meta;
+            self.shist[s as usize].version = self.meta;
         }
         self.log_node(s, self.meta);
         let node_id = history::NodeId { space: Some(id.clone()), meta_time: self.meta };
@@ -1063,7 +1089,7 @@ fn downcast_part<U: Data>(v: &Val, what: &str, name: &Symbol) -> U {
 pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, result_meta: 0, trace: Rc::new([]) };
+        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: Rc::new([]) };
         e.put(&id, Node::Thunk(node), false);
         id
     });
@@ -1298,7 +1324,7 @@ fn force_slot(s: SlotId, repairing: Option<ERef>, proj: Option<Rc<Projected>>) -
     let start = with(|e| {
         e.meta += 1;
         let (result, result_meta) = match e.node(s) {
-            Some(Node::Thunk(t)) => (t.result.clone(), t.result_meta),
+            Some(Node::Thunk(t)) => (t.result.clone(), e.result_meta(s)),
             Some(Node::Cell(_)) => panic!("adapton_rs: force of `{}`, a cell; get it", e.name(s)),
             None => panic!("adapton_rs: force of `{}`, which no thunk is named", e.name(s)),
         };
@@ -1459,7 +1485,7 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
         }
         let m = e.meta;
         if e.history_on {
-            e.slots[s as usize].version = m;
+            e.shist[s as usize].version = m;
         }
         e.log_node(s, m);
         let name = e.name(s).clone();
@@ -1499,7 +1525,7 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
             old
         };
         let saved_space = std::mem::replace(&mut e.space, space);
-        let version = e.slots[s as usize].version;
+        let version = e.version(s);
         let meta_begin = e.meta;
         e.stack.push(Frame { node: s, version, meta_begin, trace: vec![], saved_space, old, opos: 0 });
         body
@@ -1516,8 +1542,10 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
         let trace: Rc<[ERef]> = Rc::from(frame.trace);
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             t.result = Some(v.clone());
-            t.result_meta = m;
             t.trace = trace.clone();
+        }
+        if e.history_on {
+            e.shist[s as usize].result_meta = m;
         }
         e.log_node(s, frame.version);
         let id = e.eid(demand);
