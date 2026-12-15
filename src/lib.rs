@@ -202,13 +202,36 @@ struct Projected {
     path: proj::Proj,
     apply: fn(&Val, &proj::Proj) -> Option<Val>,
 }
+thread_local! {
+    /// the projections made so far whose paths are short runs of fields and indices (a hash trie's branch, a tuple's
+    /// component), each made once and shared by every edge that projects it: by the type's function and the path packed
+    /// in a word
+    static PROJECTED: RefCell<std::collections::HashMap<(usize, u64), Rc<Projected>>> = RefCell::new(std::collections::HashMap::new());
+}
 impl Projected {
     fn of<T: proj::Project>(p: &proj::Proj) -> Option<Rc<Projected>> {
         if p.is_none() {
-            None
-        } else {
-            Some(Rc::new(Projected { path: p.clone(), apply: proj::apply_val::<T> }))
+            return None;
         }
+        let apply: fn(&Val, &proj::Proj) -> Option<Val> = proj::apply_val::<T>;
+        // (the path packed 16 bits a step, a step's kind in the top bit: up to 4 steps, each a field or index below 2^15)
+        let mut key = 0u64;
+        let packed = p.0.len() <= 4
+            && p.0.iter().all(|s| {
+                let (kind, i) = match s {
+                    proj::Step::Field(i) => (0u64, *i),
+                    proj::Step::Index(i) => (1u64, *i),
+                    _ => return false,
+                };
+                key = (key << 16) | (kind << 15) | (i as u64 + 1);
+                i < (1 << 15) - 1
+            });
+        if !packed {
+            return Some(Rc::new(Projected { path: p.clone(), apply }));
+        }
+        Some(PROJECTED.with(|c| {
+            c.borrow_mut().entry((apply as usize, key)).or_insert_with(|| Rc::new(Projected { path: p.clone(), apply })).clone()
+        }))
     }
 }
 /// The part of `v` an edge with this projection sees: all of it without one; `None` when `v` has no such part.
