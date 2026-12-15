@@ -39,7 +39,21 @@ pub enum Kind {
 // printed form is streamed into the hasher as the tree is walked, never built: hashing is over the byte stream)
 fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
     match kind {
-        Kind::Nat(n) => h.write(n.to_string().as_bytes()),
+        Kind::Nat(n) => {
+            // (its decimal digits written into a buffer on the stack, not a fresh String: adapton-ml's d9c2bb6)
+            let mut buf = [0u8; 20];
+            let mut i = buf.len();
+            let mut x = *n;
+            loop {
+                i -= 1;
+                buf[i] = b'0' + (x % 10) as u8;
+                x /= 10;
+                if x == 0 {
+                    break;
+                }
+            }
+            h.write(&buf[i..])
+        }
         Kind::Text(t) => h.write(t.as_bytes()),
         Kind::Call(a, b) => {
             stream(&a.0.kind, h);
@@ -186,6 +200,14 @@ mod tests {
         assert_eq!(a.hash64(), b.hash64());
         assert_eq!(a.level(), b.level());
         assert_eq!(format!("{}", a), "x(3)");
+    }
+    #[test]
+    fn a_number_hashes_as_its_printed_form() {
+        for n in [0u64, 7, 10, 99, 12345, u64::MAX] {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(n.to_string().as_bytes());
+            assert_eq!(Symbol::nat(n).hash64(), h.finish(), "{n}");
+        }
     }
     #[test]
     fn levels_are_geometric() {
