@@ -519,6 +519,8 @@ struct Engine {
     /// thunk's trace is copied out of it when its evaluation ends: no vector per evaluation, grown and dropped)
     trace_buf: Vec<ERef>,
     space: Option<Symbol>,
+    /// the trace of a thunk not yet run: one, shared by every such thunk (a thunk put allocates none)
+    no_trace: Rc<[ERef]>,
     /// the meta-time: one more at each put, poke, get, force, end of an evaluation and re-evaluation, as Fumola's
     meta: u64,
     /// history mode, fixed at [`reset`]
@@ -541,6 +543,7 @@ impl Default for Engine {
             stack: vec![],
             trace_buf: vec![],
             space: None,
+            no_trace: Rc::new([]),
             meta: 0,
             history_on: history_env(),
             history: history::History::default(),
@@ -1199,7 +1202,7 @@ fn downcast_part<U: Data>(v: &Val, what: &str, name: &Symbol) -> U {
 pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: Rc::new([]) };
+        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: e.no_trace.clone() };
         e.put(&id, Node::Thunk(node), false);
         id
     });
@@ -1589,7 +1592,7 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
         e.meta += 1;
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             if h {
-                t.trace = Rc::new([]);
+                t.trace = e.no_trace.clone();
             }
             t.result = None;
         }
@@ -1627,7 +1630,7 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
             for r in old.iter() {
                 e.remove_edge(*r);
             }
-            Rc::from([])
+            e.no_trace.clone()
         } else {
             for r in old.iter() {
                 e.pend(*r);
