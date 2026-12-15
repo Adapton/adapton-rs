@@ -242,7 +242,7 @@ pub fn chunk_input<X: Clone>(a: &[(Symbol, X)], k: u64) -> Vec<(Symbol, InChunk<
     out
 }
 
-fn nil_chunks<X: Data>(_: &()) -> ChunkList<X> {
+pub(crate) fn nil_chunks<X: Data>(_: &()) -> ChunkList<X> {
     None
 }
 

@@ -1,10 +1,11 @@
 //! A list-tree incremental isomorphism (adapton-ml's `List_tree`, Fumola: `collections/listTree.fumola`).
 //!
-//! A list of named cells ([`list`](crate::list)) becomes a chunked level tree, and the tree becomes a list again, each
-//! by a DCG: an edit to the list repairs the tree, and an edit to the tree repairs the list made from it. The tree also
-//! has edits of its own, which agree with the analogous edit on the list followed by building the tree again from
-//! scratch. So a program can keep its input as a tree and edit the tree directly, knowing it could always get back the
-//! list the tree stands for.
+//! A list of named cells ([`list`](crate::list)) becomes a chunked level tree by a DCG, and the tree becomes an output
+//! level tree again by the merge sort's own output side (a chunk stream by `reduce_up`, each node lazily appending its
+//! left stream to its right one, then `chunk_stream_tree`): an edit to the list repairs the tree, and an edit to the
+//! tree repairs the output. The tree also has edits of its own, which agree with the analogous edit on the list
+//! followed by building the tree again from scratch. So a program can keep its input as a tree and edit the tree
+//! directly, knowing it could always get back the list the tree stands for.
 //!
 //! The chunked level tree of a list, from scratch:
 //! - the chunks: the list cut before each element whose symbol has whole level K or above, except the first element.
@@ -24,9 +25,9 @@
 
 use std::rc::Rc;
 
-use crate::level_tree::{self, LevelTree};
+use crate::level_tree::{self, ChunkCell, ChunkList, LevelTree, OutChunk};
 use crate::list::{List, ListCell};
-use crate::{cell, get, memo, peek, put, within_space, Cell, Data, Symbol, LEVEL_UNIT};
+use crate::{cell, force, get, memo, peek, put, thunk, thunk_at, within_space, Cell, Data, Symbol, Thunk, LEVEL_UNIT};
 
 /// A chunk: `(symbol, element)` pairs, in list order.
 pub type Chunk<X> = Rc<Vec<(Symbol, X)>>;
@@ -102,45 +103,76 @@ pub fn from_list<X: Data>(k: u64, head: &Cell<List<X>>) -> Option<Tree<X>> {
     Some(from_list_rec(&(k, rest, leaf, None, nil)).0)
 }
 
-// ---- tree to list
+// ---- tree to stream to tree: the output
 
-/// The elements of `t`, in order, followed by `rest`: a leaf's elements each get the cell after them, `symbol-out`;
-/// a node's right side is made first (`symbol-toListR`), then its left side before it (`symbol-toListL`).
-fn to_list_rec<X: Data>(args: &(Tree<X>, List<X>)) -> List<X> {
-    let (t, rest) = args;
-    match get(t) {
-        LevelTree::Empty => rest.clone(),
-        LevelTree::Element { element: chunk, .. } => {
-            let mut acc = rest.clone();
-            for (s, x) in chunk.iter().rev() {
-                let next = cell(s.tag("out"), acc);
-                acc = Some(ListCell { element: x.clone(), symbol: s.clone(), next });
-            }
-            acc
-        }
-        LevelTree::Binary { symbol, left, right, .. } => {
-            let r = memo(symbol.tag("toListR"), to_list_rec::<X>, (right, rest.clone()));
-            memo(symbol.tag("toListL"), to_list_rec::<X>, (left, r))
-        }
-    }
+// The output is the merge sort's with an append where it merges: `level_tree::reduce_up` over the input tree, each leaf
+// one cell of a chunk stream, each node its left stream lazily appended to its right one, then
+// `level_tree::chunk_stream_tree` over the stream. So the precursor exercises the merge sort's whole shape, its merges
+// aside.
+
+/// the end of every stream: the thunk `(nilChunks)`, which the program makes once, outside any space ([`make_nil`])
+fn nil_name() -> Symbol {
+    Symbol::text("(nilChunks)")
 }
 
-/// The list of a chunked level tree (Fumola: `toList`).
-pub fn to_list<X: Data>(t: &Option<Tree<X>>) -> List<X> {
+/// Make the stream's end, `(nilChunks)` (Fumola: `` `(nilChunks) := thunk { null } ``), once, before the output.
+pub fn make_nil<X: Data>() -> Thunk<ChunkList<X>> {
+    thunk(nil_name(), level_tree::nil_chunks::<X>, ())
+}
+
+/// a leaf: its chunk as one stream cell, the elements as (element, symbol), as the merge sort's output chunks are
+fn stream_leaf<X: Data>(head: &Symbol, chunk: &Chunk<X>) -> ChunkList<X> {
+    let out: Vec<(X, Symbol)> = chunk.iter().map(|(s, x)| (x.clone(), s.clone())).collect();
+    Some(ChunkCell { chunk: Rc::new(out), name: head.clone(), next: thunk_at(nil_name()) })
+}
+
+/// `xs` then `ys`, lazily: each cell of `xs` again, its rest a thunk named by its chunk's name (in the node's space)
+fn append<X: Data>(xs: &ChunkList<X>, ys: &ChunkList<X>) -> ChunkList<X> {
+    match xs {
+        None => ys.clone(),
+        Some(c) => Some(ChunkCell { chunk: c.chunk.clone(), name: c.name.clone(), next: thunk(c.name.clone(), append_rest::<X>, (c.clone(), ys.clone())) }),
+    }
+}
+fn append_rest<X: Data>(args: &(ChunkCell<X>, ChunkList<X>)) -> ChunkList<X> {
+    let (c, ys) = args;
+    append(&force(&c.next), ys)
+}
+
+/// a node: within the space `append(symbol)`, as the merge sort's merges run within `merge-symbol`
+fn stream_binary<X: Data>(symbol: &Symbol, xs: &ChunkList<X>, ys: &ChunkList<X>) -> ChunkList<X> {
+    within_space(&Symbol::text("append").call(symbol), || append(xs, ys))
+}
+
+/// The tree's elements as a chunk stream (Fumola: `ListTree.stream`): [`level_tree::reduce_up`] with a leaf's chunk as
+/// one stream cell and an append at each node.
+pub fn stream<X: Data>(t: &Option<Tree<X>>) -> ChunkList<X> {
     match t {
         None => None,
-        Some(t) => to_list_rec(&(t.clone(), None)),
+        Some(t) => level_tree::reduce_up(&get(t), &None, stream_leaf::<X>, stream_binary::<X>),
     }
 }
 
-/// The elements of a list, in order, read with [`peek`] (Fumola: `List.peekVals`): for checking an output, outside the
-/// semantics, so reading it records no edge and demands nothing.
-pub fn peek_vals<X: Data>(l: &List<X>) -> Vec<X> {
+/// The output: the level tree over the stream (Fumola: `ListTree.outTree`), as the merge sort makes its output.
+pub fn out_tree<X: Data>(t: &Option<Tree<X>>) -> Option<level_tree::Tree<OutChunk<X>>> {
+    level_tree::chunk_stream_tree(&stream(t))
+}
+
+/// The elements of an output tree, in order, read with [`peek`] (Fumola: `ListTree.peekVals`): a correctness check,
+/// outside the semantics, recording no edge.
+pub fn peek_out_vals<X: Data>(t: &Option<level_tree::Tree<OutChunk<X>>>) -> Vec<X> {
+    fn walk<X: Data>(t: &level_tree::Tree<OutChunk<X>>, acc: &mut Vec<X>) {
+        match peek(t) {
+            Some(LevelTree::Element { element: chunk, .. }) => acc.extend(chunk.iter().map(|(x, _)| x.clone())),
+            Some(LevelTree::Binary { left, right, .. }) => {
+                walk(&left, acc);
+                walk(&right, acc);
+            }
+            _ => {}
+        }
+    }
     let mut acc = vec![];
-    let mut cur = l.clone();
-    while let Some(c) = cur {
-        acc.push(c.element);
-        cur = peek(&c.next).flatten();
+    if let Some(t) = t {
+        walk(t, &mut acc);
     }
     acc
 }
