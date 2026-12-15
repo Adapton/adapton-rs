@@ -11,6 +11,17 @@ fn id(x: &u64) -> u64 {
     *x
 }
 
+fn half(c: &Cell<u64>) -> u64 {
+    get(c) / 2
+}
+fn big(t: &Thunk<u64>) -> Vec<u64> {
+    let h = force(t);
+    (0..100_000).map(|i| i + h).collect()
+}
+fn len(t: &Thunk<Vec<u64>>) -> usize {
+    force(t).len()
+}
+
 fn main() {
     let n = 50_000u32;
     let k = 8u64;
@@ -74,5 +85,18 @@ fn main() {
         acc ^= memo(s.clone(), id, 1u64);
     }
     println!("memo (the same thunk again, reused): {:.0} ns", t.elapsed().as_nanos() as f64 / m as f64);
+    // a repair that stops below a large result: `half` reruns and gives what it gave, so `big` is reused, and `len`
+    // above it has only to see that
+    reset();
+    let c = cell(sym!(c), 4u64);
+    let top = thunk(sym!(len), len, thunk(sym!(big), big, thunk(sym!(half), half, c.clone())));
+    acc ^= force(&top) as u64;
+    let rounds = 2_000u64;
+    let t = Instant::now();
+    for i in 0..rounds {
+        put(&c, 4 + (i & 1));
+        acc ^= force(&top) as u64;
+    }
+    println!("repair stopped below a reused result of 100,000 elements: {:.0} ns", t.elapsed().as_nanos() as f64 / rounds as f64);
     println!("({})", acc & 1);
 }

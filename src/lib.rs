@@ -1552,7 +1552,8 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
                 Check::Holds(h) => h,
                 Check::Force(target, seen, p) => {
                     let v = force_slot(target, Some(r), None);
-                    projected(&p, &v).is_some_and(|x| x.eq_dyn(&*seen)) && !with(|e| e.thunk_dirty(target))
+                    // (a target reused hands back the very value this edge saw: no need to compare it with itself)
+                    projected(&p, &v).is_some_and(|x| Rc::ptr_eq(&x, &seen) || x.eq_dyn(&*seen)) && !with(|e| e.thunk_dirty(target))
                 }
             };
             if !holds {
