@@ -261,7 +261,7 @@ fn sort_by_le<X: Clone>(a: &mut [(X, Symbol)], le: Le<X>) {
     });
 }
 
-pub(crate) fn leaf_sorted_by<X: Data>(name: &Symbol, elems: &InChunk<X>, nil: &Thunk<ChunkList<X>>, le: Le<X>) -> ChunkList<X> {
+fn leaf_sorted_by<X: Data>(name: &Symbol, elems: &InChunk<X>, nil: &Thunk<ChunkList<X>>, le: Le<X>) -> ChunkList<X> {
     memo(sym!(chunkSort).call(name), leaf_sort::<X>, (name.clone(), elems.clone(), nil.clone(), le))
 }
 #[allow(clippy::type_complexity)]
@@ -278,7 +278,7 @@ fn leaf_sort<X: Data>(args: &(Symbol, InChunk<X>, Thunk<ChunkList<X>>, Le<X>)) -
 /// (its symbol at level K or above), the chunk so far goes out and the rest of the merge becomes a thunk named by that
 /// element's symbol, run only when something forces it.
 #[allow(clippy::type_complexity)]
-pub(crate) fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
+fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
     let (xc0, i0, yc0, j0, k, nil, le) = args;
     let (mut xc, mut i, mut yc, mut j) = (xc0.clone(), *i0, yc0.clone(), *j0);
     let mut acc: Vec<(X, Symbol)> = Vec::new();
@@ -396,6 +396,16 @@ fn balanced_chunk_run<X: Data>(args: &(List<InChunk<X>>, usize, u64, Le<X>, Thun
     // (the thunk holds n and best, as Fumola's closure does: its body computes n - best)
     let right = memo(cut.call(&Symbol::text("CR")), balanced_chunk_run_right::<X>, (best_cell, *n, best, *k, *le, nil.clone()));
     within_space(&sym!(cmerge).call(&cut), || chunk_merge_by(&(left, 0, right, 0, *k, nil.clone(), *le)))
+}
+
+// (list_tree's merge sort uses the sort's leaf and merge as they are; these name them for it, leaving the definitions
+// where report 92's code page finds them)
+pub(crate) fn leaf_sorted_by_for<X: Data>(name: &Symbol, elems: &InChunk<X>, nil: &Thunk<ChunkList<X>>, le: Le<X>) -> ChunkList<X> {
+    leaf_sorted_by(name, elems, nil, le)
+}
+#[allow(clippy::type_complexity)]
+pub(crate) fn chunk_merge_by_for<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
+    chunk_merge_by(args)
 }
 
 // ---- the output as a level tree, and the demand (report 92, section 2.2)

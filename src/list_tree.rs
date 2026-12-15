@@ -190,13 +190,13 @@ fn reduce_env_gap<E: Data, X: Data, Y: Data>(args: &(LevelTree<X>, E, Y, EnvLeaf
 
 /// a leaf: its chunk sorted (the merge sort's leaf, the thunk `chunkSort(head)`)
 fn sort_leaf<X: Data>(env: &SortEnv<X>, head: &Symbol, chunk: &Chunk<X>) -> ChunkList<X> {
-    level_tree::leaf_sorted_by(head, chunk, &thunk_at(nil_name()), env.1)
+    level_tree::leaf_sorted_by_for(head, chunk, &thunk_at(nil_name()), env.1)
 }
 
 /// a node: its sides' sorted streams merged lazily (the merge sort's chunk merge), within `cmerge(symbol)`
 fn sort_binary<X: Data>(env: &SortEnv<X>, symbol: &Symbol, xs: &ChunkList<X>, ys: &ChunkList<X>) -> ChunkList<X> {
     let (k, le) = *env;
-    within_space(&Symbol::text("cmerge").call(symbol), || level_tree::chunk_merge_by(&(xs.clone(), 0, ys.clone(), 0, k, thunk_at(nil_name()), le)))
+    within_space(&Symbol::text("cmerge").call(symbol), || level_tree::chunk_merge_by_for(&(xs.clone(), 0, ys.clone(), 0, k, thunk_at(nil_name()), le)))
 }
 
 /// The tree's elements sorted, as a chunk stream (Fumola: `ListTree.sortedStream`): reduceUp, each leaf's chunk
