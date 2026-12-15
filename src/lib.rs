@@ -562,12 +562,21 @@ impl Engine {
 
     // ---- slots and edges
 
+    /// The name's slot, if it has one. A name remembers the slot it was last found in, so only a name not looked up
+    /// before (or looked up in an engine since reset) goes through the table: a handle's get or force reaches its slot
+    /// directly.
     fn slot_find(&self, name: &Symbol) -> Option<SlotId> {
-        self.index.get(name).copied()
+        let hint = name.slot_hint();
+        if self.slots.get(hint as usize).is_some_and(|slot| slot.name == *name) {
+            return Some(hint);
+        }
+        let s = self.index.get(name).copied()?;
+        name.set_slot_hint(s);
+        Some(s)
     }
     /// the name's slot, made empty if it has none
     fn slot_of(&mut self, name: &Symbol) -> SlotId {
-        if let Some(&s) = self.index.get(name) {
+        if let Some(s) = self.slot_find(name) {
             return s;
         }
         let s = self.slots.len() as SlotId;
@@ -575,6 +584,7 @@ impl Engine {
         if self.history_on {
             self.shist.push(SlotHist::default());
         }
+        name.set_slot_hint(s);
         self.index.insert(name.clone(), s);
         s
     }

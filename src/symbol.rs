@@ -18,6 +18,9 @@ pub struct Symbol(Rc<Node>);
 struct Node {
     kind: Kind,
     hash: u64,
+    /// the engine's slot for this name, as last found: a hint, which the engine checks against the slot's own name
+    /// (`u32::MAX`: none yet). It fits in the allocation's padding: a symbol's node is no larger for it.
+    slot: std::cell::Cell<u32>,
 }
 
 /// What a symbol is made of.
@@ -73,7 +76,13 @@ impl Symbol {
     fn new(kind: Kind) -> Symbol {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         stream(&kind, &mut h);
-        Symbol(Rc::new(Node { kind, hash: h.finish() }))
+        Symbol(Rc::new(Node { kind, hash: h.finish(), slot: std::cell::Cell::new(u32::MAX) }))
+    }
+    pub(crate) fn slot_hint(&self) -> u32 {
+        self.0.slot.get()
+    }
+    pub(crate) fn set_slot_hint(&self, slot: u32) {
+        self.0.slot.set(slot)
     }
     /// A natural number as a symbol (Fumola: `3`).
     pub fn nat(n: u64) -> Symbol {
