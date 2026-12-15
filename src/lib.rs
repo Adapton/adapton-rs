@@ -77,7 +77,9 @@
 //! to this API with the same shapes and the same costs: what is constant, linear or logarithmic there is here.
 //! [`hash_trie`] (maps from symbols whose lookups are projected gets) and [`loops`] (a level tree of thunks passing a
 //! value from step to step by destination) are adapton-ml's `Hash_trie` and `Loop`, ported with the same names, shapes
-//! and order of puts, for the consensus's `typecheck` experiment.
+//! and order of puts, for the consensus's `typecheck` experiment. [`list_tree`] (a list of named cells as a chunked
+//! level tree and back again, each way a DCG, with edits on the tree itself) is adapton-ml's `List_tree`, ported the
+//! same way, for the consensus's `listtree-*` experiments.
 #![warn(missing_docs)]   // (every public item documented: CI's clippy -D warnings keeps it at 100%)
 
 use std::any::Any;
@@ -97,6 +99,7 @@ pub mod history;
 pub mod level_tree;
 pub mod hash_trie;
 pub mod list;
+pub mod list_tree;
 pub mod loops;
 pub mod proj;
 pub mod random;
