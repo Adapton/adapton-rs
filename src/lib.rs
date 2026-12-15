@@ -373,12 +373,33 @@ struct Frame {
     opos: usize,
 }
 
+/// The hasher of the table from names to slots: a symbol carries its hash (SipHash over its printed form, made once),
+/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it (adapton-ml's
+/// open addressing with each entry's hash beside it, 91d6467, is what std's table already does).
+#[derive(Default)]
+struct SymHasher(u64);
+impl Hasher for SymHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        // (not used by `Symbol`; FxHash's step, should anything else ever be hashed here)
+        for b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ *b as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+}
+type SlotIndex = std::collections::HashMap<Symbol, SlotId, std::hash::BuildHasherDefault<SymHasher>>;
+
 /// The engine's state. [`scratch`] copies it, and puts the copy back after.
 #[derive(Clone)]
 struct Engine {
     slots: Vec<Slot>,
     /// each name's slot
-    index: std::collections::HashMap<Symbol, SlotId>,
+    index: SlotIndex,
     edges: Vec<Edge>,
     /// (history) each edge's history-only fields, by its place (history mode uses no place twice)
     hist: Vec<EdgeHist>,
@@ -402,7 +423,7 @@ impl Default for Engine {
     fn default() -> Engine {
         Engine {
             slots: vec![],
-            index: std::collections::HashMap::new(),
+            index: SlotIndex::default(),
             edges: vec![],
             hist: vec![],
             free: vec![],
