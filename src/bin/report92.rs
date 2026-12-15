@@ -116,7 +116,7 @@ fn plain_tree_sort(cs: &[(Symbol, InChunk<u64>)]) -> Vec<u64> {
     run(cs, 0, cs.len())
 }
 
-// ---- the lazy plain sort (^ticket(1034), Astra's 2 x 2: demand-driven, from scratch): the same balanced chunked merge
+// ---- the lazy plain sort (Astra's 2 x 2: demand-driven, from scratch): the same balanced chunked merge
 // sort, its leaves sorted when the run is built and each merge's rest a call-by-need thunk, as the DCG's, but with no
 // graph: plain closures, each run at most once. It stops where the DCG's demanded tree stops: after the first chunk
 // (#one), before the first chunk past the first whose name is above the demand's level, or at the end (#all).
@@ -310,10 +310,9 @@ fn root_at(raw: &[(Symbol, u64)]) -> usize {
 fn us(t: Instant) -> u64 {
     t.elapsed().as_micros() as u64
 }
-fn sorted_without(raw_vals: &[u64], raw: &[(Symbol, u64)], removed: &[usize]) -> Vec<u64> {
+fn sorted_without(raw_vals: &[u64], removed: &[usize]) -> Vec<u64> {
     let mut v: Vec<u64> = raw_vals.iter().enumerate().filter(|(i, _)| !removed.contains(i)).map(|(_, x)| *x).collect();
     v.sort();
-    let _ = raw;
     v
 }
 
@@ -334,7 +333,7 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
     let tp = Instant::now();
     let plain_sorted = plain_sort(&st.raw_vals);
     let plain = us(tp);
-    // (^ticket(1034)) the lazy plain sort, to the same demanded prefix, from scratch
+    // the lazy plain sort, to the same demanded prefix, from scratch
     let (plazy, lazy_out) = if min {
         (0, Vec::new())
     } else {
@@ -380,13 +379,13 @@ fn demand_or_min(min: bool, n: u32, k: u64, demand: &str, sticky_above: u64, rou
             let good = if min {
                 let got = force(&min_t);
                 let tr = us(t0);
-                let want = sorted_without(&st.raw_vals, &st.raw, &[p]);
+                let want = sorted_without(&st.raw_vals, &[p]);
                 (tr, got == want.first().copied())
             } else {
                 let now = force(&out_tree);
                 let tr = us(t0);
                 let got = lt::chunk_tree_vals(&now);
-                let want = sorted_without(&st.raw_vals, &st.raw, &[p]);
+                let want = sorted_without(&st.raw_vals, &[p]);
                 (tr, !got.is_empty() && got.len() <= want.len() && got[..] == want[..got.len()])
             };
             let s1 = stats();
@@ -431,7 +430,7 @@ fn mem(arm: &str, n: u32, k: u64, sticky_above: u64, round: u64, positions: &[us
     let wall = Instant::now();
     let st = setup(n, k, sticky_above);
     let mut edits: Vec<String> = Vec::new();
-    // (^ticket(1048): every kept edit checked, after its clock stops and its memory is read, against the sort of what
+    // (every kept edit checked, after its clock stops and its memory is read, against the sort of what
     // remains, kept as a sorted vector with each removed value taken out)
     let mut want: Vec<u64> = st.raw_vals.clone();
     want.sort();

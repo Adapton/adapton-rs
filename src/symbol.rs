@@ -12,12 +12,20 @@ use std::rc::Rc;
 /// A name: a natural number, a piece of text, or one symbol applied to another.
 ///
 /// Cheap to clone (a reference count). Equal symbols have equal hashes and equal [levels](Symbol::level).
+///
+/// A symbol also remembers where the engine last found its name's node, so that a handle reaches its node without a
+/// table lookup. That is a cache, no part of a symbol's equality, hash or order, and a symbol is a sound map key; but
+/// clippy's `mutable_key_type` sees the cache. A crate that keys maps by `Symbol` and runs clippy lists
+/// `"adapton_rs::symbol::Symbol"` under `ignore-interior-mutability` in its `clippy.toml`, as this one does.
 #[derive(Clone)]
 pub struct Symbol(Rc<Node>);
 
 struct Node {
     kind: Kind,
     hash: u64,
+    /// the engine's slot for this name, as last found: a hint, which the engine checks against the slot's own name
+    /// (`u32::MAX`: none yet). It fits in the allocation's padding: a symbol's node is no larger for it.
+    slot: std::cell::Cell<u32>,
 }
 
 /// What a symbol is made of.
@@ -40,7 +48,7 @@ pub enum Kind {
 fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
     match kind {
         Kind::Nat(n) => {
-            // (its decimal digits written into a buffer on the stack, not a fresh String: adapton-ml's d9c2bb6)
+            // (its decimal digits written into a buffer on the stack, not a fresh String)
             let mut buf = [0u8; 20];
             let mut i = buf.len();
             let mut x = *n;
@@ -73,7 +81,13 @@ impl Symbol {
     fn new(kind: Kind) -> Symbol {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         stream(&kind, &mut h);
-        Symbol(Rc::new(Node { kind, hash: h.finish() }))
+        Symbol(Rc::new(Node { kind, hash: h.finish(), slot: std::cell::Cell::new(u32::MAX) }))
+    }
+    pub(crate) fn slot_hint(&self) -> u32 {
+        self.0.slot.get()
+    }
+    pub(crate) fn set_slot_hint(&self, slot: u32) {
+        self.0.slot.set(slot)
     }
     /// A natural number as a symbol (Fumola: `3`).
     pub fn nat(n: u64) -> Symbol {

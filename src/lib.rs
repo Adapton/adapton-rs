@@ -89,8 +89,6 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-
-
 mod symbol;
 pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
 
@@ -387,6 +385,58 @@ enum Node {
     Thunk(ThunkNode),
 }
 
+/// The edges that read a slot, in the order made. Most slots have one or two (the put that made the node, and one get
+/// or force of it): the first two are held in place, so those slots allocate no vector.
+#[derive(Clone)]
+struct Readers {
+    /// the first two, filled from the front; [`NO_EDGE`] where there is none
+    head: [ERef; 2],
+    /// the third on (empty unless `head` is full)
+    rest: Vec<ERef>,
+}
+impl Readers {
+    fn new() -> Readers {
+        Readers { head: [NO_EDGE; 2], rest: vec![] }
+    }
+    fn len(&self) -> usize {
+        self.head.iter().filter(|r| **r != NO_EDGE).count() + self.rest.len()
+    }
+    /// the `i`th, for `i` below [`len`](Readers::len)
+    fn get(&self, i: usize) -> ERef {
+        if i < 2 {
+            self.head[i]
+        } else {
+            self.rest[i - 2]
+        }
+    }
+    fn push(&mut self, r: ERef) {
+        match self.head.iter_mut().find(|h| **h == NO_EDGE) {
+            Some(h) => *h = r,
+            None => self.rest.push(r),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = ERef> + '_ {
+        self.head.iter().chain(self.rest.iter()).copied().filter(|r| *r != NO_EDGE)
+    }
+    /// only those `keep` says, in the same order
+    fn retain(&mut self, mut keep: impl FnMut(ERef) -> bool) {
+        let mut kept = 0;
+        for i in 0..2 {
+            let r = std::mem::replace(&mut self.head[i], NO_EDGE);
+            if r != NO_EDGE && keep(r) {
+                self.head[kept] = r;
+                kept += 1;
+            }
+        }
+        self.rest.retain(|r| keep(*r));
+        let up = (2 - kept).min(self.rest.len());
+        for r in self.rest.drain(..up) {
+            self.head[kept] = r;
+            kept += 1;
+        }
+    }
+}
+
 /// A name's place in the graph: what it holds now, and every edge that reads it, in the order made (some of them
 /// removed, `dead` of them, dropped once they are half).
 #[derive(Clone)]
@@ -394,7 +444,7 @@ struct Slot {
     name: Symbol,
     /// `None` only before the first put
     node: Option<Node>,
-    readers: Vec<ERef>,
+    readers: Readers,
     dead: u32,
 }
 
@@ -424,8 +474,7 @@ struct Frame {
 }
 
 /// The hasher of the table from names to slots: a symbol carries its hash (SipHash over its printed form, made once),
-/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it (adapton-ml's
-/// open addressing with each entry's hash beside it, 91d6467, is what std's table already does).
+/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it.
 #[derive(Default)]
 struct SymHasher(u64);
 impl Hasher for SymHasher {
@@ -467,6 +516,8 @@ struct Engine {
     /// thunk's trace is copied out of it when its evaluation ends: no vector per evaluation, grown and dropped)
     trace_buf: Vec<ERef>,
     space: Option<Symbol>,
+    /// the trace of a thunk not yet run: one, shared by every such thunk (a thunk put allocates none)
+    no_trace: Rc<[ERef]>,
     /// the meta-time: one more at each put, poke, get, force, end of an evaluation and re-evaluation, as Fumola's
     meta: u64,
     /// history mode, fixed at [`reset`]
@@ -489,6 +540,7 @@ impl Default for Engine {
             stack: vec![],
             trace_buf: vec![],
             space: None,
+            no_trace: Rc::new([]),
             meta: 0,
             history_on: history_env(),
             history: history::History::default(),
@@ -562,19 +614,29 @@ impl Engine {
 
     // ---- slots and edges
 
+    /// The name's slot, if it has one. A name remembers the slot it was last found in, so only a name not looked up
+    /// before (or looked up in an engine since reset) goes through the table: a handle's get or force reaches its slot
+    /// directly.
     fn slot_find(&self, name: &Symbol) -> Option<SlotId> {
-        self.index.get(name).copied()
+        let hint = name.slot_hint();
+        if self.slots.get(hint as usize).is_some_and(|slot| slot.name == *name) {
+            return Some(hint);
+        }
+        let s = self.index.get(name).copied()?;
+        name.set_slot_hint(s);
+        Some(s)
     }
     /// the name's slot, made empty if it has none
     fn slot_of(&mut self, name: &Symbol) -> SlotId {
-        if let Some(&s) = self.index.get(name) {
+        if let Some(s) = self.slot_find(name) {
             return s;
         }
         let s = self.slots.len() as SlotId;
-        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0 });
+        self.slots.push(Slot { name: name.clone(), node: None, readers: Readers::new(), dead: 0 });
         if self.history_on {
             self.shist.push(SlotHist::default());
         }
+        name.set_slot_hint(s);
         self.index.insert(name.clone(), s);
         s
     }
@@ -726,7 +788,7 @@ impl Engine {
         self.log_edge(r);
         r
     }
-    /// (performance mode, adapton-ml's 4896a82) a pending edge of the running frame, taken up again by a new access to
+    /// (performance mode) a pending edge of the running frame, taken up again by a new access to
     /// the same target: the next one, or the one after it (one access dropped)
     fn reusable(&mut self, target: SlotId) -> Option<ERef> {
         let f = self.stack.last_mut()?;
@@ -777,8 +839,7 @@ impl Engine {
     }
     /// (performance mode) The top level reads as Incremental's observers do (adapton-ml's `observing`): a get or force
     /// there records no edge. Its edges could only be signaled, never repaired (no thunk holds them), and performance
-    /// mode keeps no history to show them in: before, it kept the top level's newest edge to each target, each get
-    /// there making one and removing the one before. A force there runs on [`NO_EDGE`], in no trace and no reader list.
+    /// mode keeps no history to show them in. A force there runs on [`NO_EDGE`], in no trace and no reader list.
     /// History mode keeps every top-level edge, as Fumola's does.
     fn observing(&self) -> bool {
         self.stack.is_empty() && !self.history_on
@@ -815,13 +876,12 @@ impl Engine {
     }
     /// a slot's removed readers dropped (what is left stays in the order made)
     fn compact_readers(&mut self, s: SlotId) {
-        let mut readers = std::mem::take(&mut self.slots[s as usize].readers);
-        readers.retain(|r| {
-            let e = &self.edges[r.idx as usize];
+        let edges = &self.edges;
+        let slot = &mut self.slots[s as usize];
+        slot.readers.retain(|r| {
+            let e = &edges[r.idx as usize];
             e.gen == r.gen && (e.live || e.pending)
         });
-        let slot = &mut self.slots[s as usize];
-        slot.readers = readers;
         slot.dead = 0;
     }
     /// an edge's status set, with an `EdgeSignaled` or `EdgeAligned` event and the edge as it now stands
@@ -839,7 +899,7 @@ impl Engine {
     /// from the node a put changed, mark each reader edge that is not already marked and whose recorded action is
     /// misaligned with the new contents, then go on through each marked edge's source. A `Get` is misaligned only when
     /// the value it saw differs from the new one; a force always is; an allocation (Nominal Adapton's dirtied
-    /// allocation edges, ^ticket(1048)) when what it allocated is not what the name holds now, unless the top level
+    /// allocation edges) when what it allocated is not what the name holds now, unless the top level
     /// made it. Past the first hop only forces are followed: a marked edge's source is a thunk whose *result* may now
     /// differ, and only its forcers observed that. An edge already marked stops the walk.
     fn signal(&mut self, target: SlotId, new: Option<&Val>, from: history::NodeId) {
@@ -847,7 +907,7 @@ impl Engine {
         // a force only, left a thunk's allocation edge unmarked when nothing yet read the name it allocated, and the
         // sort lost an element: tests/repair_after_reallocation.rs, n 500, K 1, 42 kept removals)
         let observed = self.slots[target as usize].readers.iter().any(|r| {
-            self.edge(*r).is_some_and(|e| match e.action {
+            self.edge(r).is_some_and(|e| match e.action {
                 Action::Get(..) | Action::Force(..) => true,
                 Action::Put(_) => e.source != TOP,
             })
@@ -860,7 +920,7 @@ impl Engine {
         while let Some((t, forces_only)) = work.pop() {
             let n = self.slots[t as usize].readers.len();
             for i in 0..n {
-                let r = self.slots[t as usize].readers[i];
+                let r = self.slots[t as usize].readers.get(i);
                 let (misaligned, source) = match self.edge(r) {
                     Some(edge) if !edge.signaled => (
                         match &edge.action {
@@ -978,7 +1038,7 @@ impl Engine {
             return; // an editor's put
         }
         for r in self.slots[s as usize].readers.iter() {
-            if let Some(edge) = self.edge(*r) {
+            if let Some(edge) = self.edge(r) {
                 if let Action::Put(a) = &edge.action {
                     if !a.same(node) && edge.source != TOP {
                         let src = edge.source;
@@ -1138,7 +1198,7 @@ fn downcast_part<U: Data>(v: &Val, what: &str, name: &Symbol) -> U {
 pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: Rc::new([]) };
+        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: e.no_trace.clone() };
         e.put(&id, Node::Thunk(node), false);
         id
     });
@@ -1344,7 +1404,7 @@ pub fn graph_size() -> GraphSize {
     with(|e| GraphSize {
         nodes: e.nodes,
         edges: e.live_edges,
-        readers: e.slots.iter().map(|s| s.readers.iter().filter(|r| e.edge(**r).is_some()).count()).sum(),
+        readers: e.slots.iter().map(|s| s.readers.iter().filter(|r| e.edge(*r).is_some()).count()).sum(),
     })
 }
 
@@ -1488,7 +1548,8 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
                 Check::Holds(h) => h,
                 Check::Force(target, seen, p) => {
                     let v = force_slot(target, Some(r), None);
-                    projected(&p, &v).is_some_and(|x| x.eq_dyn(&*seen)) && !with(|e| e.thunk_dirty(target))
+                    // (a target reused hands back the very value this edge saw: no need to compare it with itself)
+                    projected(&p, &v).is_some_and(|x| Rc::ptr_eq(&x, &seen) || x.eq_dyn(&*seen)) && !with(|e| e.thunk_dirty(target))
                 }
             };
             if !holds {
@@ -1528,7 +1589,7 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
         e.meta += 1;
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             if h {
-                t.trace = Rc::new([]);
+                t.trace = e.no_trace.clone();
             }
             t.result = None;
         }
@@ -1566,7 +1627,7 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
             for r in old.iter() {
                 e.remove_edge(*r);
             }
-            Rc::from([])
+            e.no_trace.clone()
         } else {
             for r in old.iter() {
                 e.pend(*r);
