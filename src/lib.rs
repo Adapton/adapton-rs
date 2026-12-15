@@ -206,7 +206,27 @@ thread_local! {
     /// the projections made so far whose paths are short runs of fields and indices (a hash trie's branch, a tuple's
     /// component), each made once and shared by every edge that projects it: by the type's function and the path packed
     /// in a word
-    static PROJECTED: RefCell<std::collections::HashMap<(usize, u64), Rc<Projected>>> = RefCell::new(std::collections::HashMap::new());
+    static PROJECTED: RefCell<std::collections::HashMap<(usize, u64), Rc<Projected>, std::hash::BuildHasherDefault<FxHasher>>> =
+        RefCell::new(Default::default());
+}
+/// FxHash (rustc's): a multiply and a rotate a word, for the projections' table, whose keys are two words
+#[derive(Default)]
+struct FxHasher(u64);
+impl Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
+        }
+    }
 }
 impl Projected {
     fn of<T: proj::Project>(p: &proj::Proj) -> Option<Rc<Projected>> {
