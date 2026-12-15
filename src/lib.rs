@@ -242,6 +242,31 @@ impl Alloc {
 thread_local! {
     /// (history mode) set by `set_history_mode`; else ADAPTON_HISTORY=1 says, read once per thread
     static HISTORY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// whether the statistics (and [`counters`]) are counted: in every mode but [`Mode::Timing`]
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The engine's mode (adapton-ml's `Engine.mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// For timing alone: no history, and no counts either (the statistics and [`counters`] stay at zero), so a time
+    /// measured in it includes no counting.
+    Timing,
+    /// No history; the statistics counted (puts, gets, forces, misses, re-evaluations, reuses). The default.
+    Performance,
+    /// The statistics and the whole history, for the standard (the default when ADAPTON_HISTORY=1).
+    History,
+}
+
+/// Choose the engine's mode for this thread, and start the engine afresh in it ([`reset`]).
+pub fn set_mode(m: Mode) {
+    set_history_mode(m == Mode::History);
+    COUNTING.with(|c| c.set(m != Mode::Timing));
+}
+
+/// Whether the statistics are counted: in every mode but [`Mode::Timing`].
+pub fn counting() -> bool {
+    COUNTING.with(|c| c.get())
 }
 fn history_env() -> bool {
     HISTORY.with(|h| match h.get() {
@@ -380,6 +405,9 @@ fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
     ENGINE.with(|e| f(&mut e.borrow_mut()))
 }
 fn stat(f: impl FnOnce(&mut Stats)) {
+    if !COUNTING.with(|c| c.get()) {
+        return;
+    }
     STATS.with(|s| {
         let mut x = s.get();
         f(&mut x);
@@ -940,6 +968,7 @@ pub fn reset() {
 /// ([`reset`]). Without a call, ADAPTON_HISTORY=1 says.
 pub fn set_history_mode(on: bool) {
     HISTORY.with(|h| h.set(Some(on)));
+    COUNTING.with(|c| c.set(true));
     reset();
 }
 

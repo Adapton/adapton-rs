@@ -23,6 +23,10 @@ fn graph_cell(name: &'static str) -> Cell<u64> {
 
 /// Add `n` to the counter `name` (Fumola: `Counters.add`).
 pub fn add(name: &'static str, n: u64) {
+    if !crate::counting() {
+        // (Timing mode: nothing counted)
+        return;
+    }
     if history_mode() {
         let c = graph_cell(name);
         let now = peek(&c).unwrap_or(0);

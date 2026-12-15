@@ -25,7 +25,7 @@
 
 use std::rc::Rc;
 
-use crate::level_tree::{self, ChunkCell, ChunkList, LevelTree, OutChunk};
+use crate::level_tree::{self, ChunkCell, ChunkList, Le, LevelTree, OutChunk};
 use crate::list::{List, ListCell};
 use crate::{cell, force, get, memo, peek, put, thunk, thunk_at, within_space, Cell, Data, Symbol, Thunk, LEVEL_UNIT};
 
@@ -155,6 +155,63 @@ pub fn stream<X: Data>(t: &Option<Tree<X>>) -> ChunkList<X> {
 /// The output: the level tree over the stream (Fumola: `ListTree.outTree`), as the merge sort makes its output.
 pub fn out_tree<X: Data>(t: &Option<Tree<X>>) -> Option<level_tree::Tree<OutChunk<X>>> {
     level_tree::chunk_stream_tree(&stream(t))
+}
+
+// ---- the merge sort: the same shape, a merge where the append was
+
+/// what the merge sort's leaves and nodes are given: K and the comparator
+type SortEnv<X> = (u64, Le<X>);
+type EnvLeaf<E, X, Y> = fn(&E, &Symbol, &X) -> Y;
+type EnvNode<E, Y> = fn(&E, &Symbol, &Y, &Y) -> Y;
+
+/// `level_tree::reduce_up` with an environment `env` passed to the leaf and node functions, inside each node's memo
+/// argument (so the functions stay static and a node's thunk is reused when nothing it holds changed); the thunks are
+/// reduce_up's, named by the nodes' symbols
+fn reduce_env<E: Data, X: Data, Y: Data>(t: &LevelTree<X>, env: &E, empty: &Y, element: EnvLeaf<E, X, Y>, binary: EnvNode<E, Y>) -> Y {
+    match t {
+        LevelTree::Empty => empty.clone(),
+        LevelTree::Element { symbol, element: x } => element(env, symbol, x),
+        LevelTree::Binary { symbol, .. } => memo(symbol.clone(), reduce_env_gap::<E, X, Y>, (t.clone(), env.clone(), empty.clone(), element, binary)),
+    }
+}
+#[allow(clippy::type_complexity)]
+fn reduce_env_gap<E: Data, X: Data, Y: Data>(args: &(LevelTree<X>, E, Y, EnvLeaf<E, X, Y>, EnvNode<E, Y>)) -> Y {
+    let (t, env, empty, element, binary) = args;
+    match t {
+        LevelTree::Binary { symbol, left, right, .. } => {
+            // (the left side first)
+            let l = reduce_env(&get(left), env, empty, *element, *binary);
+            let r = reduce_env(&get(right), env, empty, *element, *binary);
+            binary(env, symbol, &l, &r)
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// a leaf: its chunk sorted (the merge sort's leaf, the thunk `chunkSort(head)`)
+fn sort_leaf<X: Data>(env: &SortEnv<X>, head: &Symbol, chunk: &Chunk<X>) -> ChunkList<X> {
+    level_tree::leaf_sorted_by(head, chunk, &thunk_at(nil_name()), env.1)
+}
+
+/// a node: its sides' sorted streams merged lazily (the merge sort's chunk merge), within `cmerge(symbol)`
+fn sort_binary<X: Data>(env: &SortEnv<X>, symbol: &Symbol, xs: &ChunkList<X>, ys: &ChunkList<X>) -> ChunkList<X> {
+    let (k, le) = *env;
+    within_space(&Symbol::text("cmerge").call(symbol), || level_tree::chunk_merge_by(&(xs.clone(), 0, ys.clone(), 0, k, thunk_at(nil_name()), le)))
+}
+
+/// The tree's elements sorted, as a chunk stream (Fumola: `ListTree.sortedStream`): reduceUp, each leaf's chunk
+/// sorted, each node merging its sides lazily, the merged stream re-cut into chunks at whole level `k`. `le(a, b)` when
+/// `a` may come before `b`; the sort is stable.
+pub fn sorted_stream<X: Data>(k: u64, le: Le<X>, t: &Option<Tree<X>>) -> ChunkList<X> {
+    match t {
+        None => None,
+        Some(t) => reduce_env(&get(t), &(k, le), &None, sort_leaf::<X>, sort_binary::<X>),
+    }
+}
+
+/// The merge sort's output: the level tree over the sorted stream (Fumola: `ListTree.sortTree`).
+pub fn sort_tree<X: Data>(k: u64, le: Le<X>, t: &Option<Tree<X>>) -> Option<level_tree::Tree<OutChunk<X>>> {
+    level_tree::chunk_stream_tree(&sorted_stream(k, le, t))
 }
 
 /// The elements of an output tree, in order, read with [`peek`] (Fumola: `ListTree.peekVals`): a correctness check,
