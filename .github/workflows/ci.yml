@@ -111,6 +111,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: consensus/drivers/rust
+      # (every binary the driver's Cargo.toml names: consensus, typecheck, and listtree where the standard's branch has
+      # it; tools/run.py finds each beside consensus)
       - name: The Rust driver, built with this pull request's adapton-rs
         run: |
           mkdir -p consensus/impl && ln -s "$PWD/self" consensus/impl/adapton-rs
