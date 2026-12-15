@@ -303,6 +303,10 @@ struct Edge {
     gen: u32,
     /// in the graph; false once removed (a `RemoveEdge` event)
     live: bool,
+    /// (performance mode) out of the graph but pending reuse: of the previous trace of a thunk now re-evaluating. Kept
+    /// in its target's readers (not live), it is taken up again, as it is, if the new evaluation reads the same target
+    /// at the same point; else it ends removed.
+    pending: bool,
     /// marked by a change upstream; cleared when a repair finds the value seen still holds
     signaled: bool,
     /// the thunk whose trace this edge is in; [`TOP`] for the top level, outside every thunk
@@ -357,6 +361,10 @@ struct Frame {
     meta_begin: u64,
     trace: Vec<ERef>,
     saved_space: Option<Symbol>,
+    /// (performance mode) its previous trace, its edges pending reuse
+    old: Rc<[ERef]>,
+    /// the next of `old` to try
+    opos: usize,
 }
 
 /// The engine's state. [`scratch`] copies it, and puts the copy back after.
@@ -568,6 +576,18 @@ impl Engine {
 
     /// a new edge from the running thunk (or the top level) to `target`, recorded in the history as made
     fn new_edge(&mut self, target: SlotId, target_meta: u64, action: Action, meta_begin: Option<u64>) -> ERef {
+        if let Some(r) = self.reusable(target) {
+            let e = &mut self.edges[r.idx as usize];
+            e.live = true;
+            e.pending = false;
+            e.action = action;
+            e.signaled = false;
+            self.live_edges += 1;
+            let t = &mut self.slots[target as usize];
+            t.dead = t.dead.saturating_sub(1);
+            self.stack.last_mut().unwrap().trace.push(r);
+            return r;
+        }
         let id = self.next_edge;
         self.next_edge += 1;
         let (source, source_meta) = match self.stack.last() {
@@ -575,7 +595,7 @@ impl Engine {
             None => (TOP, 0),
         };
         let meta_times = (meta_begin.unwrap_or(self.meta), self.meta);
-        let edge = Edge { gen: 0, live: true, signaled: false, source, target, action, id, source_meta, target_meta, meta_times };
+        let edge = Edge { gen: 0, live: true, pending: false, signaled: false, source, target, action, id, source_meta, target_meta, meta_times };
         let r = match self.free.pop() {
             Some(idx) => {
                 let gen = self.edges[idx as usize].gen;
@@ -596,6 +616,55 @@ impl Engine {
         self.slots[target as usize].readers.push(r);
         self.log_edge(r);
         r
+    }
+    /// (performance mode, adapton-ml's 4896a82) a pending edge of the running frame, taken up again by a new access to
+    /// the same target: the next one, or the one after it (one access dropped)
+    fn reusable(&mut self, target: SlotId) -> Option<ERef> {
+        let f = self.stack.last_mut()?;
+        let n = f.old.len();
+        let i = f.opos;
+        if i >= n {
+            return None;
+        }
+        let edges = &self.edges;
+        let ok = |r: ERef| {
+            let e = &edges[r.idx as usize];
+            e.gen == r.gen && e.pending && e.target == target
+        };
+        let j = if ok(f.old[i]) {
+            i
+        } else if i + 1 < n && ok(f.old[i + 1]) {
+            i + 1
+        } else {
+            return None;
+        };
+        f.opos = j + 1;
+        Some(f.old[j])
+    }
+    /// (performance mode) a live edge of a thunk about to re-evaluate made pending: out of the graph, but kept where it
+    /// is in its target's readers
+    fn pend(&mut self, r: ERef) {
+        if let Some(e) = self.edge_mut(r) {
+            e.live = false;
+            e.pending = true;
+            let target = e.target;
+            self.live_edges -= 1;
+            self.slots[target as usize].dead += 1;
+        }
+    }
+    /// a pending edge's place freed, if it is still pending (not taken up again)
+    fn unpend(&mut self, r: ERef) {
+        let e = &mut self.edges[r.idx as usize];
+        if e.gen == r.gen && e.pending {
+            self.free_edge(r.idx);
+        }
+    }
+    fn free_edge(&mut self, idx: u32) {
+        let e = &mut self.edges[idx as usize];
+        e.gen = e.gen.wrapping_add(1);
+        e.pending = false;
+        e.action = Action::Force(None, None);
+        self.free.push(idx);
     }
     /// (performance mode) The top level reads as Incremental's observers do (adapton-ml's `observing`): a get or force
     /// there records no edge. Its edges could only be signaled, never repaired (no thunk holds them), and performance
@@ -620,7 +689,8 @@ impl Engine {
                 e.live = false;
                 (e.target, e.id)
             }
-            None => return,
+            // (a pending edge removed: no longer to be taken up again)
+            None => return self.unpend(r),
         };
         self.live_edges -= 1;
         let t = &mut self.slots[target as usize];
@@ -630,16 +700,16 @@ impl Engine {
         }
         self.ev(history::Event::RemoveEdge(id));
         if !self.history_on {
-            let e = &mut self.edges[r.idx as usize];
-            e.gen = e.gen.wrapping_add(1);
-            e.action = Action::Force(None, None);
-            self.free.push(r.idx);
+            self.free_edge(r.idx);
         }
     }
     /// a slot's removed readers dropped (what is left stays in the order made)
     fn compact_readers(&mut self, s: SlotId) {
         let mut readers = std::mem::take(&mut self.slots[s as usize].readers);
-        readers.retain(|r| self.edge(*r).is_some());
+        readers.retain(|r| {
+            let e = &self.edges[r.idx as usize];
+            e.gen == r.gen && (e.live || e.pending)
+        });
         let slot = &mut self.slots[s as usize];
         slot.readers = readers;
         slot.dead = 0;
@@ -1337,12 +1407,18 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
         }
     }
     with(|e| {
-        for r in trace.iter() {
-            e.remove_edge(*r);
+        // (performance mode: the old trace left for the evaluation to take up again)
+        let h = e.history_on;
+        if h {
+            for r in trace.iter() {
+                e.remove_edge(*r);
+            }
         }
         e.meta += 1;
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
-            t.trace = Rc::new([]);
+            if h {
+                t.trace = Rc::new([]);
+            }
             t.result = None;
         }
         let m = e.meta;
@@ -1375,13 +1451,21 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
         if e.stack.iter().any(|f| f.node == s) {
             panic!("adapton_rs: `{}` forces itself", e.name(s));
         }
-        for r in old.iter() {
-            e.remove_edge(*r);
-        }
+        let old = if e.history_on {
+            for r in old.iter() {
+                e.remove_edge(*r);
+            }
+            Rc::from([])
+        } else {
+            for r in old.iter() {
+                e.pend(*r);
+            }
+            old
+        };
         let saved_space = std::mem::replace(&mut e.space, space);
         let version = e.slots[s as usize].version;
         let meta_begin = e.meta;
-        e.stack.push(Frame { node: s, version, meta_begin, trace: vec![], saved_space });
+        e.stack.push(Frame { node: s, version, meta_begin, trace: vec![], saved_space, old, opos: 0 });
         body
     });
     let v = body.run();
@@ -1390,6 +1474,9 @@ fn evaluate(s: SlotId, demand: ERef) -> Val {
         let frame = e.stack.pop().expect("adapton_rs: the stack");
         e.space = frame.saved_space;
         let m = e.meta;
+        for r in frame.old.iter() {
+            e.unpend(*r);
+        }
         let trace: Rc<[ERef]> = Rc::from(frame.trace);
         if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             t.result = Some(v.clone());
