@@ -39,7 +39,21 @@ pub enum Kind {
 // printed form is streamed into the hasher as the tree is walked, never built: hashing is over the byte stream)
 fn stream(kind: &Kind, h: &mut std::collections::hash_map::DefaultHasher) {
     match kind {
-        Kind::Nat(n) => h.write(n.to_string().as_bytes()),
+        Kind::Nat(n) => {
+            // (its decimal digits written into a buffer on the stack, not a fresh String: adapton-ml's d9c2bb6)
+            let mut buf = [0u8; 20];
+            let mut i = buf.len();
+            let mut x = *n;
+            loop {
+                i -= 1;
+                buf[i] = b'0' + (x % 10) as u8;
+                x /= 10;
+                if x == 0 {
+                    break;
+                }
+            }
+            h.write(&buf[i..])
+        }
         Kind::Text(t) => h.write(t.as_bytes()),
         Kind::Call(a, b) => {
             stream(&a.0.kind, h);
@@ -76,7 +90,7 @@ impl Symbol {
     /// This symbol with a tag (Fumola: `` s-`tag ``, printed `s-tag`): a fresh name derived from this one, as a
     /// thunk's helpers are named.
     pub fn tag(&self, tag: &str) -> Symbol {
-        Symbol::new(Kind::Tag(self.clone(), Symbol::text(tag)))
+        Symbol::new(Kind::Tag(self.clone(), tag_text(tag)))
     }
     /// What the symbol is made of.
     pub fn kind(&self) -> &Kind {
@@ -96,6 +110,26 @@ impl Symbol {
     pub fn whole_level(&self) -> u64 {
         self.level() / LEVEL_UNIT
     }
+}
+
+thread_local! {
+    /// the tags' text symbols made so far (a program names helpers with a few fixed tags, "rec1", "leaf", "value"):
+    /// each made once and shared by every symbol tagged with it, not a text and a symbol allocated per tagged name
+    static TAGS: std::cell::RefCell<Vec<Symbol>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The text symbol for a tag: one of the tags made so far, or a new one (kept, up to 64 tags).
+fn tag_text(tag: &str) -> Symbol {
+    TAGS.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some(s) = t.iter().find(|s| matches!(&s.0.kind, Kind::Text(x) if &**x == tag)) {
+            return s.clone();
+        }
+        let s = Symbol::text(tag);
+        if t.len() < 64 {
+            t.push(s.clone());
+        }
+        s
+    })
 }
 
 /// One whole level in [`Symbol::level`]'s units (Fumola: `262144`).
@@ -186,6 +220,14 @@ mod tests {
         assert_eq!(a.hash64(), b.hash64());
         assert_eq!(a.level(), b.level());
         assert_eq!(format!("{}", a), "x(3)");
+    }
+    #[test]
+    fn a_number_hashes_as_its_printed_form() {
+        for n in [0u64, 7, 10, 99, 12345, u64::MAX] {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(n.to_string().as_bytes());
+            assert_eq!(Symbol::nat(n).hash64(), h.finish(), "{n}");
+        }
     }
     #[test]
     fn levels_are_geometric() {

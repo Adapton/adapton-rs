@@ -89,7 +89,7 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use im_rc::{HashMap, OrdSet};
+
 
 mod symbol;
 pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
@@ -171,11 +171,29 @@ impl<A: Data, T: Data> Body for FnBody<A, T> {
     }
 }
 
-// ---- the graph
+// ---- the graph: slots and edges in arenas, pointing at one another by index (adapton-ml's graph by pointer, after
+// Jane Street's Incremental). A name is looked up once, to find its slot; from there an edge reaches its target's slot
+// and its source's, a slot its readers, a thunk its trace, all by index. No edge is looked up by its id.
 
 type EdgeId = u64;
 /// The first edge's id, as Fumola's.
 const FIRST_EDGE_ID: EdgeId = 1001;
+
+/// A slot's index in the engine's arena of slots.
+type SlotId = u32;
+/// The top level, as an edge's source: no slot.
+const TOP: SlotId = u32::MAX;
+
+/// An edge's place in the engine's arena of edges, and the generation it was made in: a removed edge's place is used
+/// again (in performance mode) by a later edge, of a later generation, so a reference kept to the removed edge (in a
+/// reader list, a trace, a frame) no longer finds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ERef {
+    idx: u32,
+    gen: u32,
+}
+/// No edge.
+const NO_EDGE: ERef = ERef { idx: u32::MAX, gen: 0 };
 
 /// A projection on an edge (module [`proj`]): the path, and how to apply it to the type-erased value the edge's
 /// target holds (a function pointer made where that type was known).
@@ -184,17 +202,61 @@ struct Projected {
     path: proj::Proj,
     apply: fn(&Val, &proj::Proj) -> Option<Val>,
 }
-impl Projected {
-    fn of<T: proj::Project>(p: &proj::Proj) -> Option<Projected> {
-        if p.is_none() {
-            None
-        } else {
-            Some(Projected { path: p.clone(), apply: proj::apply_val::<T> })
+thread_local! {
+    /// the projections made so far whose paths are short runs of fields and indices (a hash trie's branch, a tuple's
+    /// component), each made once and shared by every edge that projects it: by the type's function and the path packed
+    /// in a word
+    static PROJECTED: RefCell<ProjectedTable> = RefCell::new(Default::default());
+}
+/// The projections made so far, by their type's projecting function and their packed path.
+type ProjectedTable = std::collections::HashMap<(usize, u64), Rc<Projected>, std::hash::BuildHasherDefault<FxHasher>>;
+/// FxHash (rustc's): a multiply and a rotate a word, for the projections' table, whose keys are two words
+#[derive(Default)]
+struct FxHasher(u64);
+impl Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
         }
     }
 }
+impl Projected {
+    fn of<T: proj::Project>(p: &proj::Proj) -> Option<Rc<Projected>> {
+        if p.is_none() {
+            return None;
+        }
+        let apply: fn(&Val, &proj::Proj) -> Option<Val> = proj::apply_val::<T>;
+        // (the path packed 16 bits a step, a step's kind in the top bit: up to 4 steps, each a field or index below 2^15)
+        let mut key = 0u64;
+        let packed = p.0.len() <= 4
+            && p.0.iter().all(|s| {
+                let (kind, i) = match s {
+                    proj::Step::Field(i) => (0u64, *i),
+                    proj::Step::Index(i) => (1u64, *i),
+                    _ => return false,
+                };
+                key = (key << 16) | (kind << 15) | (i as u64 + 1);
+                i < (1 << 15) - 1
+            });
+        if !packed {
+            return Some(Rc::new(Projected { path: p.clone(), apply }));
+        }
+        Some(PROJECTED.with(|c| {
+            c.borrow_mut().entry((apply as usize, key)).or_insert_with(|| Rc::new(Projected { path: p.clone(), apply })).clone()
+        }))
+    }
+}
 /// The part of `v` an edge with this projection sees: all of it without one; `None` when `v` has no such part.
-fn projected(p: &Option<Projected>, v: &Val) -> Option<Val> {
+fn projected(p: &Option<Rc<Projected>>, v: &Val) -> Option<Val> {
     match p {
         None => Some(v.clone()),
         Some(p) => (p.apply)(v, &p.path),
@@ -204,9 +266,9 @@ fn projected(p: &Option<Projected>, v: &Val) -> Option<Val> {
 #[derive(Clone)]
 enum Action {
     /// a cell read, with the value seen, projected (no projection: all of it)
-    Get(Val, Option<Projected>),
+    Get(Val, Option<Rc<Projected>>),
     /// a thunk forced, with the result seen, projected (`None` while the force is under way: Fumola's `ForceBegin`)
-    Force(Option<Val>, Option<Projected>),
+    Force(Option<Val>, Option<Rc<Projected>>),
     /// an allocation: a put under this name, with what it put (Fumola's `Action::Put`)
     Put(Alloc),
 }
@@ -281,18 +343,34 @@ fn history_env() -> bool {
 
 #[derive(Clone)]
 struct Edge {
-    /// the thunk whose trace this edge is in; `None` for the top level, outside every thunk
-    source: Option<Symbol>,
-    /// (history) the meta-time of that thunk's version (0 for the top level)
-    source_meta: u64,
-    target: Symbol,
-    /// (history) the meta-time of the access; for an allocation, of the version it made or matched
-    target_meta: u64,
-    action: Action,
-    /// (history) when it began and ended: equal, but for a completed force
-    meta_times: (u64, u64),
+    /// the generation of the edge in this place of the arena (see [`ERef`])
+    gen: u32,
+    /// in the graph; false once removed (a `RemoveEdge` event)
+    live: bool,
+    /// (performance mode) out of the graph but pending reuse: of the previous trace of a thunk now re-evaluating. Kept
+    /// in its target's readers (not live), it is taken up again, as it is, if the new evaluation reads the same target
+    /// at the same point; else it ends removed.
+    pending: bool,
     /// marked by a change upstream; cleared when a repair finds the value seen still holds
     signaled: bool,
+    /// the thunk whose trace this edge is in; [`TOP`] for the top level, outside every thunk
+    source: SlotId,
+    target: SlotId,
+    action: Action,
+}
+
+/// (history) what only history mode logs of an edge: kept apart (in `Engine::hist`, beside the edge's place), so that
+/// an edge in performance mode is 48 bytes
+#[derive(Clone)]
+struct EdgeHist {
+    /// its id, as Fumola numbers edges
+    id: EdgeId,
+    /// the meta-time of its source thunk's version (0 for the top level)
+    source_meta: u64,
+    /// the meta-time of the access; for an allocation, of the version it made or matched
+    target_meta: u64,
+    /// when it began and ended: equal, but for a completed force
+    meta_times: (u64, u64),
 }
 
 #[derive(Clone)]
@@ -300,9 +378,7 @@ struct ThunkNode {
     body: Rc<dyn Body>,
     space: Option<Symbol>,
     result: Option<Val>,
-    /// (history) the meta-time the result was made at
-    result_meta: u64,
-    trace: Rc<Vec<EdgeId>>,
+    trace: Rc<[ERef]>,
 }
 
 #[derive(Clone)]
@@ -311,51 +387,110 @@ enum Node {
     Thunk(ThunkNode),
 }
 
+/// A name's place in the graph: what it holds now, and every edge that reads it, in the order made (some of them
+/// removed, `dead` of them, dropped once they are half).
+#[derive(Clone)]
+struct Slot {
+    name: Symbol,
+    /// `None` only before the first put
+    node: Option<Node>,
+    readers: Vec<ERef>,
+    dead: u32,
+}
+
+/// (history) what only history mode logs of a slot: kept apart (in `Engine::shist`, beside the slot's index)
+#[derive(Clone, Default)]
+struct SlotHist {
+    /// the meta-time of the name's newest version (0 before one)
+    version: u64,
+    /// the meta-time its thunk's result was made at
+    result_meta: u64,
+}
+
 #[derive(Clone)]
 struct Frame {
-    node: Symbol,
+    node: SlotId,
     /// (history) the meta-time of the version being evaluated
     version: u64,
     /// (history) the meta-time the evaluation began at
     meta_begin: u64,
-    trace: Vec<EdgeId>,
+    /// where its edges begin in `Engine::trace_buf`: they are `trace_buf[fstart..]`
+    fstart: usize,
     saved_space: Option<Symbol>,
+    /// (performance mode) its previous trace, its edges pending reuse
+    old: Rc<[ERef]>,
+    /// the next of `old` to try
+    opos: usize,
 }
 
-/// The engine's state; persistent maps, so that [`scratch`] can save and restore it in O(1).
+/// The hasher of the table from names to slots: a symbol carries its hash (SipHash over its printed form, made once),
+/// which `Symbol`'s `Hash` writes as one `u64`; that is the table's hash, with no second SipHash over it (adapton-ml's
+/// open addressing with each entry's hash beside it, 91d6467, is what std's table already does).
+#[derive(Default)]
+struct SymHasher(u64);
+impl Hasher for SymHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        // (not used by `Symbol`; FxHash's step, should anything else ever be hashed here)
+        for b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ *b as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+        }
+    }
+}
+type SlotIndex = std::collections::HashMap<Symbol, SlotId, std::hash::BuildHasherDefault<SymHasher>>;
+
+/// The engine's state. [`scratch`] copies it, and puts the copy back after.
 #[derive(Clone)]
 struct Engine {
-    nodes: HashMap<Symbol, Node>,
-    edges: HashMap<EdgeId, Edge>,
-    /// every edge that reads a node, in the order made (an ordered set: insert and remove O(log n))
-    readers: HashMap<Symbol, OrdSet<EdgeId>>,
-    /// (performance mode) the top level's newest edge to each target: the only one that matters
-    top_edges: HashMap<Symbol, EdgeId>,
+    slots: Vec<Slot>,
+    /// (history) each slot's history-only fields, by its index
+    shist: Vec<SlotHist>,
+    /// each name's slot
+    index: SlotIndex,
+    edges: Vec<Edge>,
+    /// (history) each edge's history-only fields, by its place (history mode uses no place twice)
+    hist: Vec<EdgeHist>,
+    /// (performance mode) the places of removed edges, to be used again
+    free: Vec<u32>,
+    /// slots holding a node
+    nodes: usize,
+    /// live edges
+    live_edges: usize,
     next_edge: EdgeId,
     stack: Vec<Frame>,
+    /// the running thunks' edges so far, as a stack: each frame's from its `fstart` on, the innermost frame's last (a
+    /// thunk's trace is copied out of it when its evaluation ends: no vector per evaluation, grown and dropped)
+    trace_buf: Vec<ERef>,
     space: Option<Symbol>,
     /// the meta-time: one more at each put, poke, get, force, end of an evaluation and re-evaluation, as Fumola's
     meta: u64,
     /// history mode, fixed at [`reset`]
     history_on: bool,
-    /// (history) each name's newest version, by the meta-time it was made at
-    versions: HashMap<Symbol, u64>,
     /// (history) the log
     history: history::History,
 }
 impl Default for Engine {
     fn default() -> Engine {
         Engine {
-            nodes: HashMap::new(),
-            edges: HashMap::new(),
-            readers: HashMap::new(),
-            top_edges: HashMap::new(),
+            slots: vec![],
+            shist: vec![],
+            index: SlotIndex::default(),
+            edges: vec![],
+            hist: vec![],
+            free: vec![],
+            nodes: 0,
+            live_edges: 0,
             next_edge: FIRST_EDGE_ID,
             stack: vec![],
+            trace_buf: vec![],
             space: None,
             meta: 0,
             history_on: history_env(),
-            versions: HashMap::new(),
             history: history::History::default(),
         }
     }
@@ -368,13 +503,13 @@ thread_local! {
 /// (debugging) every thunk with a cached result
 #[doc(hidden)]
 pub fn debug_cached_thunks() -> Vec<Symbol> {
-    with(|e| e.nodes.iter().filter(|(_, n)| matches!(n, Node::Thunk(t) if t.result.is_some())).map(|(k, _)| k.clone()).collect())
+    with(|e| e.slots.iter().filter(|s| matches!(&s.node, Some(Node::Thunk(t)) if t.result.is_some())).map(|s| s.name.clone()).collect())
 }
 /// (debugging) whether the thunk's trace holds a signaled edge (a force would repair it), and the trace's length
 #[doc(hidden)]
 pub fn debug_dirty(name: &Symbol) -> Option<(bool, usize)> {
-    with(|e| match e.nodes.get(name) {
-        Some(Node::Thunk(t)) => Some((t.trace.iter().any(|id| e.edges.get(id).is_none_or(|x| x.signaled)), t.trace.len())),
+    with(|e| match e.slot_find(name).and_then(|s| e.node(s)) {
+        Some(Node::Thunk(t)) => Some((t.trace.iter().any(|r| e.edge(*r).is_none_or(|x| x.signaled)), t.trace.len())),
         _ => None,
     })
 }
@@ -382,17 +517,19 @@ pub fn debug_dirty(name: &Symbol) -> Option<(bool, usize)> {
 /// thunk's own cache dropped; everything else as it stands): their `Debug` forms, if it has a cached result
 #[doc(hidden)]
 pub fn debug_recompute(name: &Symbol) -> Option<(String, String)> {
-    let cached = with(|e| match e.nodes.get(name) {
+    let cached = with(|e| match e.slot_find(name).and_then(|s| e.node(s)) {
         Some(Node::Thunk(t)) => t.result.as_ref().map(|r| r.debug()),
         _ => None,
     })?;
     let again = scratch(|| {
         with(|e| {
-            if let Some(Node::Thunk(t)) = e.nodes.get_mut(name) {
-                t.result = None;
+            if let Some(s) = e.slot_find(name) {
+                if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
+                    t.result = None;
+                }
             }
         });
-        force_named(name, None, None).debug()
+        force_named(name, None).debug()
     });
     Some((cached, again))
 }
@@ -423,6 +560,64 @@ impl Engine {
         }
     }
 
+    // ---- slots and edges
+
+    fn slot_find(&self, name: &Symbol) -> Option<SlotId> {
+        self.index.get(name).copied()
+    }
+    /// the name's slot, made empty if it has none
+    fn slot_of(&mut self, name: &Symbol) -> SlotId {
+        if let Some(&s) = self.index.get(name) {
+            return s;
+        }
+        let s = self.slots.len() as SlotId;
+        self.slots.push(Slot { name: name.clone(), node: None, readers: vec![], dead: 0 });
+        if self.history_on {
+            self.shist.push(SlotHist::default());
+        }
+        self.index.insert(name.clone(), s);
+        s
+    }
+    /// (history) the meta-time of the name's newest version (0 before one, and in performance mode)
+    fn version(&self, s: SlotId) -> u64 {
+        if self.history_on {
+            self.shist[s as usize].version
+        } else {
+            0
+        }
+    }
+    fn result_meta(&self, s: SlotId) -> u64 {
+        if self.history_on {
+            self.shist[s as usize].result_meta
+        } else {
+            0
+        }
+    }
+    fn node(&self, s: SlotId) -> Option<&Node> {
+        self.slots[s as usize].node.as_ref()
+    }
+    fn name(&self, s: SlotId) -> &Symbol {
+        &self.slots[s as usize].name
+    }
+    /// the edge, if it is still in the graph
+    fn edge(&self, r: ERef) -> Option<&Edge> {
+        self.edges.get(r.idx as usize).filter(|e| e.gen == r.gen && e.live)
+    }
+    fn edge_mut(&mut self, r: ERef) -> Option<&mut Edge> {
+        self.edges.get_mut(r.idx as usize).filter(|e| e.gen == r.gen && e.live)
+    }
+    /// (history) the edge's id (in history mode no place is used again, so a removed edge's id is still there)
+    fn eid(&self, r: ERef) -> EdgeId {
+        if self.history_on {
+            self.hist[r.idx as usize].id
+        } else {
+            0
+        }
+    }
+    fn signaled(&self, r: ERef) -> bool {
+        self.edge(r).is_some_and(|e| e.signaled)
+    }
+
     // ---- the history (each a no-op in performance mode)
 
     fn ev(&mut self, event: history::Event) {
@@ -430,55 +625,55 @@ impl Engine {
             self.history.events.push_back(history::EventItem { meta_time: self.meta, event });
         }
     }
-    fn version(&self, name: &Symbol) -> u64 {
-        self.versions.get(name).copied().unwrap_or(0)
+    fn node_id(&self, s: SlotId) -> history::NodeId {
+        history::NodeId { space: Some(self.name(s).clone()), meta_time: self.version(s) }
     }
-    fn node_id(&self, name: &Symbol) -> history::NodeId {
-        history::NodeId { space: Some(name.clone()), meta_time: self.version(name) }
-    }
-    fn show_body(&self, name: &Symbol) -> String {
-        match self.nodes.get(name) {
+    fn show_body(&self, s: SlotId) -> String {
+        match self.node(s) {
             Some(Node::Thunk(t)) => t.body.show(),
             _ => String::new(),
         }
     }
-    fn edge_record(&self, e: &Edge) -> history::Edge {
-        let text = |p: &Option<Projected>| p.as_ref().map(|p| p.path.to_string());
+    fn edge_record(&self, e: &Edge, h: &EdgeHist) -> history::Edge {
+        let text = |p: &Option<Rc<Projected>>| p.as_ref().map(|p| p.path.to_string());
         let action = match &e.action {
             Action::Get(v, p) => history::Action::Get { value: v.debug(), projection: text(p) },
-            Action::Force(None, p) => history::Action::ForceBegin { thunk: self.show_body(&e.target), projection: text(p) },
-            Action::Force(Some(v), p) => history::Action::Force { thunk: self.show_body(&e.target), value: v.debug(), projection: text(p) },
+            Action::Force(None, p) => history::Action::ForceBegin { thunk: self.show_body(e.target), projection: text(p) },
+            Action::Force(Some(v), p) => history::Action::Force { thunk: self.show_body(e.target), value: v.debug(), projection: text(p) },
             Action::Put(a) => history::Action::Put { value: a.show() },
         };
+        let source = if e.source == TOP { None } else { Some(self.name(e.source).clone()) };
         history::Edge {
-            source: history::NodeId { space: e.source.clone(), meta_time: e.source_meta },
-            target: history::NodeId { space: Some(e.target.clone()), meta_time: e.target_meta },
+            source: history::NodeId { space: source, meta_time: h.source_meta },
+            target: history::NodeId { space: Some(self.name(e.target).clone()), meta_time: h.target_meta },
             action,
-            meta_times: e.meta_times,
+            meta_times: h.meta_times,
             status: if e.signaled { history::Align::Signaled } else { history::Align::Aligned },
         }
     }
-    fn log_edge(&mut self, id: EdgeId) {
+    fn log_edge(&mut self, r: ERef) {
         if self.history_on {
-            if let Some(e) = self.edges.get(&id) {
-                let edge = self.edge_record(e);
-                self.history.edges.push_back(history::EdgeItem { meta_time: self.meta, edge_id: id, edge });
+            if let Some(e) = self.edge(r) {
+                let h = &self.hist[r.idx as usize];
+                let edge = self.edge_record(e, h);
+                let edge_id = h.id;
+                self.history.edges.push_back(history::EdgeItem { meta_time: self.meta, edge_id, edge });
             }
         }
     }
-    fn log_node(&mut self, name: &Symbol, version: u64) {
+    fn log_node(&mut self, s: SlotId, version: u64) {
         if self.history_on {
-            let node = match self.nodes.get(name) {
+            let node = match self.node(s) {
                 Some(Node::Cell(v)) => history::Node::NonThunk { value: v.debug() },
                 Some(Node::Thunk(t)) => history::Node::Thunk {
                     body: t.body.show(),
-                    trace: t.trace.to_vec(),
+                    trace: t.trace.iter().map(|r| self.hist[r.idx as usize].id).collect(),
                     space: t.space.clone(),
-                    result: t.result.as_ref().map(|r| (t.result_meta, r.debug())),
+                    result: t.result.as_ref().map(|r| (self.result_meta(s), r.debug())),
                 },
                 None => return,
             };
-            let node_id = history::NodeId { space: Some(name.clone()), meta_time: version };
+            let node_id = history::NodeId { space: Some(self.name(s).clone()), meta_time: version };
             self.history.nodes.push_back(history::NodeItem { meta_time: self.meta, node_id, node });
         }
     }
@@ -486,54 +681,156 @@ impl Engine {
     // ---- edges
 
     /// a new edge from the running thunk (or the top level) to `target`, recorded in the history as made
-    fn new_edge(&mut self, target: Symbol, target_meta: u64, action: Action, meta_begin: Option<u64>) -> EdgeId {
-        let id = self.next_edge;
-        self.next_edge += 1;
-        let (source, source_meta) = match self.stack.last() {
-            Some(f) => (Some(f.node.clone()), f.version),
-            None => (None, 0),
-        };
-        match self.stack.last_mut() {
-            Some(frame) => frame.trace.push(id),
-            // (performance mode) the top level's newest edge to each target replaces the earlier ones; history mode keeps
-            // them all, as Fumola's does
-            None if !self.history_on => {
-                if let Some(old) = self.top_edges.insert(target.clone(), id) {
-                    self.remove_edge(old);
-                }
-            }
-            None => {}
+    fn new_edge(&mut self, target: SlotId, target_meta: u64, action: Action, meta_begin: Option<u64>) -> ERef {
+        if let Some(r) = self.reusable(target) {
+            let e = &mut self.edges[r.idx as usize];
+            e.live = true;
+            e.pending = false;
+            e.action = action;
+            e.signaled = false;
+            self.live_edges += 1;
+            let t = &mut self.slots[target as usize];
+            t.dead = t.dead.saturating_sub(1);
+            self.trace_buf.push(r);
+            return r;
         }
-        let mut set = self.readers.get(&target).cloned().unwrap_or_default();
-        set.insert(id);
-        self.readers.insert(target.clone(), set);
-        let meta_times = (meta_begin.unwrap_or(self.meta), self.meta);
-        self.edges.insert(id, Edge { source, source_meta, target, target_meta, action, meta_times, signaled: false });
-        self.log_edge(id);
-        id
+        let (source, source_meta) = match self.stack.last() {
+            Some(f) => (f.node, f.version),
+            None => (TOP, 0),
+        };
+        if self.history_on {
+            let id = self.next_edge;
+            self.next_edge += 1;
+            let meta_times = (meta_begin.unwrap_or(self.meta), self.meta);
+            self.hist.push(EdgeHist { id, source_meta, target_meta, meta_times });
+        }
+        let edge = Edge { gen: 0, live: true, pending: false, signaled: false, source, target, action };
+        let r = match self.free.pop() {
+            Some(idx) => {
+                let gen = self.edges[idx as usize].gen;
+                self.edges[idx as usize] = Edge { gen, ..edge };
+                ERef { idx, gen }
+            }
+            None => {
+                let idx = self.edges.len() as u32;
+                self.edges.push(edge);
+                ERef { idx, gen: 0 }
+            }
+        };
+        self.live_edges += 1;
+        // (history mode: every top-level edge kept, as Fumola's; performance mode makes none, see `observing`)
+        if !self.stack.is_empty() {
+            self.trace_buf.push(r);
+        }
+        self.slots[target as usize].readers.push(r);
+        self.log_edge(r);
+        r
     }
-    /// whether the thunk under `id` has a signaled edge in its trace
-    fn thunk_dirty(&self, id: &Symbol) -> bool {
-        match self.nodes.get(id) {
-            Some(Node::Thunk(t)) => t.trace.iter().any(|x| self.edges.get(x).is_some_and(|e| e.signaled)),
+    /// (performance mode, adapton-ml's 4896a82) a pending edge of the running frame, taken up again by a new access to
+    /// the same target: the next one, or the one after it (one access dropped)
+    fn reusable(&mut self, target: SlotId) -> Option<ERef> {
+        let f = self.stack.last_mut()?;
+        let n = f.old.len();
+        let i = f.opos;
+        if i >= n {
+            return None;
+        }
+        let edges = &self.edges;
+        let ok = |r: ERef| {
+            let e = &edges[r.idx as usize];
+            e.gen == r.gen && e.pending && e.target == target
+        };
+        let j = if ok(f.old[i]) {
+            i
+        } else if i + 1 < n && ok(f.old[i + 1]) {
+            i + 1
+        } else {
+            return None;
+        };
+        f.opos = j + 1;
+        Some(f.old[j])
+    }
+    /// (performance mode) a live edge of a thunk about to re-evaluate made pending: out of the graph, but kept where it
+    /// is in its target's readers
+    fn pend(&mut self, r: ERef) {
+        if let Some(e) = self.edge_mut(r) {
+            e.live = false;
+            e.pending = true;
+            let target = e.target;
+            self.live_edges -= 1;
+            self.slots[target as usize].dead += 1;
+        }
+    }
+    /// a pending edge's place freed, if it is still pending (not taken up again)
+    fn unpend(&mut self, r: ERef) {
+        let e = &mut self.edges[r.idx as usize];
+        if e.gen == r.gen && e.pending {
+            self.free_edge(r.idx);
+        }
+    }
+    fn free_edge(&mut self, idx: u32) {
+        let e = &mut self.edges[idx as usize];
+        e.gen = e.gen.wrapping_add(1);
+        e.pending = false;
+        e.action = Action::Force(None, None);
+        self.free.push(idx);
+    }
+    /// (performance mode) The top level reads as Incremental's observers do (adapton-ml's `observing`): a get or force
+    /// there records no edge. Its edges could only be signaled, never repaired (no thunk holds them), and performance
+    /// mode keeps no history to show them in: before, it kept the top level's newest edge to each target, each get
+    /// there making one and removing the one before. A force there runs on [`NO_EDGE`], in no trace and no reader list.
+    /// History mode keeps every top-level edge, as Fumola's does.
+    fn observing(&self) -> bool {
+        self.stack.is_empty() && !self.history_on
+    }
+    /// whether the thunk in slot `s` has a signaled edge in its trace
+    fn thunk_dirty(&self, s: SlotId) -> bool {
+        match self.node(s) {
+            Some(Node::Thunk(t)) => t.trace.iter().any(|r| self.signaled(*r)),
             _ => false,
         }
     }
-    /// an edge out of the live graph (its readers' index too); a `RemoveEdge` event
-    fn remove_edge(&mut self, id: EdgeId) {
-        if let Some(edge) = self.edges.remove(&id) {
-            if let Some(set) = self.readers.get_mut(&edge.target) {
-                set.remove(&id);
+    /// an edge out of the live graph (its target's readers too, lazily); a `RemoveEdge` event. In performance mode its
+    /// place is used again.
+    fn remove_edge(&mut self, r: ERef) {
+        let target = match self.edge_mut(r) {
+            Some(e) => {
+                e.live = false;
+                e.target
             }
-            self.ev(history::Event::RemoveEdge(id));
+            // (a pending edge removed: no longer to be taken up again)
+            None => return self.unpend(r),
+        };
+        self.live_edges -= 1;
+        let t = &mut self.slots[target as usize];
+        t.dead += 1;
+        if t.dead > 8 && 2 * t.dead as usize > t.readers.len() {
+            self.compact_readers(target);
+        }
+        let id = self.eid(r);
+        self.ev(history::Event::RemoveEdge(id));
+        if !self.history_on {
+            self.free_edge(r.idx);
         }
     }
+    /// a slot's removed readers dropped (what is left stays in the order made)
+    fn compact_readers(&mut self, s: SlotId) {
+        let mut readers = std::mem::take(&mut self.slots[s as usize].readers);
+        readers.retain(|r| {
+            let e = &self.edges[r.idx as usize];
+            e.gen == r.gen && (e.live || e.pending)
+        });
+        let slot = &mut self.slots[s as usize];
+        slot.readers = readers;
+        slot.dead = 0;
+    }
     /// an edge's status set, with an `EdgeSignaled` or `EdgeAligned` event and the edge as it now stands
-    fn set_signaled(&mut self, id: EdgeId, signaled: bool) {
-        if let Some(edge) = self.edges.get_mut(&id) {
+    fn set_signaled(&mut self, r: ERef, signaled: bool) {
+        if let Some(edge) = self.edge_mut(r) {
             edge.signaled = signaled;
+            let id = self.eid(r);
             self.ev(if signaled { history::Event::EdgeSignaled(id) } else { history::Event::EdgeAligned(id) });
-            self.log_edge(id);
+            self.log_edge(r);
         }
     }
 
@@ -545,51 +842,47 @@ impl Engine {
     /// allocation edges, ^ticket(1048)) when what it allocated is not what the name holds now, unless the top level
     /// made it. Past the first hop only forces are followed: a marked edge's source is a thunk whose *result* may now
     /// differ, and only its forcers observed that. An edge already marked stops the walk.
-    fn signal(&mut self, target: &Symbol, new: Option<&Val>, from: history::NodeId) {
+    fn signal(&mut self, target: SlotId, new: Option<&Val>, from: history::NodeId) {
         // (a reader that could be marked: a get, a force, or an allocation made by a thunk. Fumola's first rule, a get or
         // a force only, left a thunk's allocation edge unmarked when nothing yet read the name it allocated, and the
         // sort lost an element: tests/repair_after_reallocation.rs, n 500, K 1, 42 kept removals)
-        let observed = self.readers.get(target).is_some_and(|ids| {
-            ids.iter().any(|id| {
-                self.edges.get(id).is_some_and(|e| match e.action {
-                    Action::Get(..) | Action::Force(..) => true,
-                    Action::Put(_) => e.source.is_some(),
-                })
+        let observed = self.slots[target as usize].readers.iter().any(|r| {
+            self.edge(*r).is_some_and(|e| match e.action {
+                Action::Get(..) | Action::Force(..) => true,
+                Action::Put(_) => e.source != TOP,
             })
         });
         if !observed {
             return;
         }
         self.ev(history::Event::SignalingBegin(from.clone()));
-        let now: Option<Node> = self.nodes.get(target).cloned();
-        let mut work: Vec<(Symbol, bool)> = vec![(target.clone(), false)];
+        let mut work: Vec<(SlotId, bool)> = vec![(target, false)];
         while let Some((t, forces_only)) = work.pop() {
-            let ids = match self.readers.get(&t) {
-                Some(ids) => ids.clone(),
-                None => continue,
-            };
-            for id in ids.iter() {
-                let (misaligned, source) = match self.edges.get(id) {
+            let n = self.slots[t as usize].readers.len();
+            for i in 0..n {
+                let r = self.slots[t as usize].readers[i];
+                let (misaligned, source) = match self.edge(r) {
                     Some(edge) if !edge.signaled => (
                         match &edge.action {
                             // (a projected get compares only the part it projects, the projection applied to the new value)
                             Action::Get(seen, p) => !forces_only && new.and_then(|n| projected(p, n)).is_none_or(|n| !seen.eq_dyn(&*n)),
                             Action::Force(..) => true,
-                            Action::Put(a) => !forces_only && edge.source.is_some() && now.as_ref().is_some_and(|n| !a.same(n)),
+                            Action::Put(a) => !forces_only && edge.source != TOP && self.node(target).is_some_and(|n| !a.same(n)),
                         },
-                        edge.source.clone(),
+                        edge.source,
                     ),
                     _ => continue,
                 };
                 if !misaligned {
                     continue;
                 }
-                self.set_signaled(*id, true);
+                self.set_signaled(r, true);
                 if log_on() {
-                    eprintln!("signal edge {id} -> {t} from {:?}", source.as_ref().map(|s| s.to_string()));
+                    let src = if source == TOP { None } else { Some(self.name(source).to_string()) };
+                    eprintln!("signal edge {} -> {} from {:?}", r.idx, self.name(t), src);
                 }
-                if let Some(src) = source {
-                    work.push((src, true));
+                if source != TOP {
+                    work.push((source, true));
                 }
             }
         }
@@ -604,91 +897,102 @@ impl Engine {
         self.meta += 1;
         // (an allocation edge for every put in history mode, as Fumola's; in performance mode only for a thunk's)
         let records_alloc = !poke && (self.history_on || !self.stack.is_empty());
-        let existed = match self.nodes.get(id) {
+        let s = self.slot_of(id);
+        let (existed, same, old_trace) = match self.node(s) {
+            None => (false, false, None),
             Some(old) => {
                 let same = match (old, &node) {
                     (Node::Cell(a), Node::Cell(b)) => a.eq_dyn(&**b),
                     (Node::Thunk(a), Node::Thunk(b)) => a.space == b.space && a.body.same(&*b.body),
                     _ => false,
                 };
-                if same {
-                    if log_on() {
-                        eprintln!("put {id}: same, kept");
-                    }
-                    if records_alloc {
-                        let v = self.version(id);
-                        let e = self.new_edge(id.clone(), v, Action::Put(Alloc::of(&node)), None);
-                        self.ev(history::Event::AddEdge(e));
-                    }
-                    return;
-                }
-                if self.history_on {
-                    self.check_double_use(id, &node);
-                }
-                if log_on() {
-                    eprintln!("put {id}: replaced, by {:?}", self.stack.last().map(|f| f.node.to_string()));
-                }
-                if !self.history_on {
-                    if let Node::Thunk(t) = old {
-                        for e in t.trace.clone().iter() {
-                            self.remove_edge(*e);
-                        }
-                    }
-                }
-                true
-            }
-            None => {
-                if log_on() {
-                    eprintln!("put {id}: new, by {:?}", self.stack.last().map(|f| f.node.to_string()));
-                }
-                false
+                let trace = match old {
+                    Node::Thunk(t) if !same => Some(t.trace.clone()),
+                    _ => None,
+                };
+                (true, same, trace)
             }
         };
+        if same {
+            if log_on() {
+                eprintln!("put {id}: same, kept");
+            }
+            if records_alloc {
+                let v = self.version(s);
+                let e = self.new_edge(s, v, Action::Put(Alloc::of(&node)), None);
+                let eid = self.eid(e);
+                self.ev(history::Event::AddEdge(eid));
+            }
+            return;
+        }
+        if existed {
+            if self.history_on {
+                self.check_double_use(s, &node);
+            }
+            if log_on() {
+                eprintln!("put {id}: replaced, by {:?}", self.stack.last().map(|f| self.name(f.node).to_string()));
+            }
+            if !self.history_on {
+                if let Some(trace) = old_trace {
+                    for r in trace.iter() {
+                        self.remove_edge(*r);
+                    }
+                }
+            }
+        } else if log_on() {
+            eprintln!("put {id}: new, by {:?}", self.stack.last().map(|f| self.name(f.node).to_string()));
+        }
         let new = match &node {
             Node::Cell(v) => Some(v.clone()),
             Node::Thunk(_) => None,
         };
-        let alloc = Alloc::of(&node);
-        self.nodes.insert(id.clone(), node);
-        if self.history_on {
-            self.versions.insert(id.clone(), self.meta);
+        let alloc = if records_alloc { Some(Alloc::of(&node)) } else { None };
+        if !existed {
+            self.nodes += 1;
         }
-        self.log_node(id, self.meta);
+        self.slots[s as usize].node = Some(node);
+        if self.history_on {
+            self.shist[s as usize].version = self.meta;
+        }
+        self.log_node(s, self.meta);
         let node_id = history::NodeId { space: Some(id.clone()), meta_time: self.meta };
         if poke {
             self.ev(history::Event::PokeNode(node_id.clone()));
         } else {
             self.ev(history::Event::AddNode(node_id.clone()));
-            if records_alloc {
-                let e = self.new_edge(id.clone(), self.meta, Action::Put(alloc), None);
-                self.ev(history::Event::AddEdge(e));
+            if let Some(alloc) = alloc {
+                let e = self.new_edge(s, self.meta, Action::Put(alloc), None);
+                let eid = self.eid(e);
+                self.ev(history::Event::AddEdge(eid));
             }
         }
         if existed {
-            self.signal(id, new.as_ref(), node_id);
+            self.signal(s, new.as_ref(), node_id);
         }
     }
     /// (history mode) Nominal Adapton's double use of one name, asked at the put, as Fumola's `check_double_use`: a
     /// thunk whose body is running holds an allocation edge to this name recording something else. Then one evaluation
     /// has used the name for two different things. Panics, naming the put and the thunk.
-    fn check_double_use(&self, id: &Symbol, node: &Node) {
+    fn check_double_use(&self, s: SlotId, node: &Node) {
         if self.stack.is_empty() {
             return; // an editor's put
         }
-        let ids = match self.readers.get(id) {
-            Some(ids) => ids,
-            None => return,
-        };
-        for eid in ids.iter() {
-            if let Some(edge) = self.edges.get(eid) {
+        for r in self.slots[s as usize].readers.iter() {
+            if let Some(edge) = self.edge(*r) {
                 if let Action::Put(a) = &edge.action {
-                    if !a.same(node) {
-                        if let Some(src) = &edge.source {
-                            // (the version too, as Fumola compares node ids: a replaced thunk's old trace stays in history
-                            // mode, and an allocation by its old version is no double use by the new one)
-                            if self.stack.iter().any(|f| &f.node == src && f.version == edge.source_meta) {
-                                panic!("adapton_rs: double use of `{id}`: `{src}`, still running, allocated something else under it (edge {eid}); now `{}` puts another", self.stack.last().unwrap().node);
-                            }
+                    if !a.same(node) && edge.source != TOP {
+                        let src = edge.source;
+                        // (the version too, as Fumola compares node ids: a replaced thunk's old trace stays in history
+                        // mode, and an allocation by its old version is no double use by the new one)
+                        let h = &self.hist[r.idx as usize];
+                        if self.stack.iter().any(|f| f.node == src && f.version == h.source_meta) {
+                            panic!(
+                                "adapton_rs: double use of `{}`: `{}`, still running, allocated something else under it (edge {}); now `{}` puts another",
+                                self.name(s),
+                                self.name(src),
+                                h.id,
+                                self.name(self.stack.last().unwrap().node)
+                            );
                         }
                     }
                 }
@@ -791,10 +1095,11 @@ pub fn get_at<T: proj::Project, U: Data>(c: &Cell<T>, p: &proj::Proj) -> U {
     downcast_part(&v, "cell", &c.name)
 }
 
-fn get_val(name: &Symbol, p: Option<Projected>) -> Val {
+fn get_val(name: &Symbol, p: Option<Rc<Projected>>) -> Val {
     let v = with(|e| {
         e.meta += 1;
-        let v = match e.nodes.get(name) {
+        let s = e.slot_find(name);
+        let v = match s.and_then(|s| e.node(s)) {
             Some(Node::Cell(v)) => v.clone(),
             Some(Node::Thunk(_)) => panic!("adapton_rs: get of `{}`, a thunk; force it", name),
             None => panic!("adapton_rs: get of `{}`, which no cell is named", name),
@@ -803,9 +1108,12 @@ fn get_val(name: &Symbol, p: Option<Projected>) -> Val {
             Some(x) => x,
             None => panic!("adapton_rs: get of `{}`: no part {}", name, p.as_ref().map(|p| p.path.to_string()).unwrap_or_default()),
         };
-        let m = e.meta;
-        let id = e.new_edge(name.clone(), m, Action::Get(part.clone(), p), None);
-        e.ev(history::Event::AddEdge(id));
+        if !e.observing() {
+            let m = e.meta;
+            let r = e.new_edge(s.unwrap(), m, Action::Get(part.clone(), p), None);
+            let eid = e.eid(r);
+            e.ev(history::Event::AddEdge(eid));
+        }
         part
     });
     stat(|s| s.gets += 1);
@@ -830,7 +1138,7 @@ fn downcast_part<U: Data>(v: &Val, what: &str, name: &Symbol) -> U {
 pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T> {
     let id = with(|e| {
         let id = e.resolve(&name);
-        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, result_meta: 0, trace: Rc::new(vec![]) };
+        let node = ThunkNode { body: Rc::new(FnBody { f, args }), space: e.space.clone(), result: None, trace: Rc::new([]) };
         e.put(&id, Node::Thunk(node), false);
         id
     });
@@ -840,7 +1148,7 @@ pub fn thunk<A: Data, T: Data>(name: Symbol, f: fn(&A) -> T, args: A) -> Thunk<T
 
 /// Force a thunk (Fumola: `force t`): its result, computed now, repaired, or reused, and the force recorded as an edge.
 pub fn force<T: Data>(t: &Thunk<T>) -> T {
-    let v = force_named(&t.name, None, None);
+    let v = force_named(&t.name, None);
     stat(|s| s.forces += 1);
     downcast(&v, "thunk", &t.name)
 }
@@ -851,7 +1159,7 @@ pub fn force<T: Data>(t: &Thunk<T>) -> T {
 /// part.
 pub fn force_at<T: proj::Project, U: Data>(t: &Thunk<T>, p: &proj::Proj) -> U {
     let pr = Projected::of::<T>(p);
-    let v = force_named(&t.name, None, pr.clone());
+    let v = force_named(&t.name, pr.clone());
     stat(|s| s.forces += 1);
     match projected(&pr, &v) {
         Some(x) => downcast_part(&x, "thunk", &t.name),
@@ -888,7 +1196,7 @@ pub fn here() -> Option<Symbol> {
 /// Read a cell without recording an edge (Fumola: `A.peek`); `None` if it is not a cell holding a `T`. No meta-time
 /// passes and nothing is logged.
 pub fn peek<T: Data>(c: &Cell<T>) -> Option<T> {
-    with(|e| match e.nodes.get(&c.name) {
+    with(|e| match e.slot_find(&c.name).and_then(|s| e.node(s)) {
         Some(Node::Cell(v)) => v.any().downcast_ref::<T>().cloned(),
         _ => None,
     })
@@ -896,7 +1204,7 @@ pub fn peek<T: Data>(c: &Cell<T>) -> Option<T> {
 
 /// A thunk's cached result, if it has one, without forcing it or recording an edge.
 pub fn peek_thunk<T: Data>(t: &Thunk<T>) -> Option<T> {
-    with(|e| match e.nodes.get(&t.name) {
+    with(|e| match e.slot_find(&t.name).and_then(|s| e.node(s)) {
         Some(Node::Thunk(n)) => n.result.as_ref().and_then(|v| v.any().downcast_ref::<T>().cloned()),
         _ => None,
     })
@@ -910,7 +1218,9 @@ pub fn poke<T: Data>(c: &Cell<T>, value: T) {
 }
 
 /// Run `f`, then put the graph back as it was before (Fumola: `A.scratch(thunk { .. })`): for trying an edit and its
-/// repair, and measuring them, without keeping either. O(1): the graph's maps are persistent, the history's too.
+/// repair, and measuring them, without keeping either. `f` runs on a copy of the engine (made in time linear in the
+/// graph: slots and edges refer to one another by index, so the copy needs no pointer fixed), and the original is
+/// put back after, as adapton-ml's `scratch` does; the history's vectors are persistent.
 pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
     let saved = with(|e| e.clone());
     let r = f();
@@ -1024,72 +1334,94 @@ pub fn reset_stats() {
 pub struct GraphSize {
     /// cells and thunks, one per name
     pub nodes: usize,
-    /// edges, in thunks' traces and the top level's
+    /// edges, in thunks' traces (and, in history mode, the top level's)
     pub edges: usize,
-    /// entries of the readers' index (one per edge)
+    /// live entries of the slots' reader lists (one per edge)
     pub readers: usize,
 }
 /// The graph's size now.
 pub fn graph_size() -> GraphSize {
-    with(|e| GraphSize { nodes: e.nodes.len(), edges: e.edges.len(), readers: e.readers.iter().map(|(_, s)| s.len()).sum() })
+    with(|e| GraphSize {
+        nodes: e.nodes,
+        edges: e.live_edges,
+        readers: e.slots.iter().map(|s| s.readers.iter().filter(|r| e.edge(**r).is_some()).count()).sum(),
+    })
 }
 
 // ---- force, repair, evaluate (Fumola's force_begin, repair_step, repair_resume and force_end)
 
 enum Start {
     Hit(Val),
-    Repair(history::NodeId, EdgeId, Rc<Vec<EdgeId>>),
-    Miss(EdgeId),
+    Repair(history::NodeId, ERef, Rc<[ERef]>),
+    Miss(ERef),
 }
 
-/// Force the thunk named `id`: by a new edge from the running thunk (or the top level), or, for a repair checking one
+/// Force the thunk named `id` by a new edge from the running thunk (or the top level).
+fn force_named(id: &Symbol, proj: Option<Rc<Projected>>) -> Val {
+    let s = with(|e| e.slot_find(id));
+    match s {
+        Some(s) => force_slot(s, None, proj),
+        None => panic!("adapton_rs: force of `{}`, which no thunk is named", id),
+    }
+}
+
+/// Force the thunk in slot `s`: by a new edge from the running thunk (or the top level), or, for a repair checking one
 /// of its edges, by that edge (`repairing`), as Fumola's `force_begin`. The meta-time ticks. A cached result whose
 /// trace holds no signaled edge is the answer (`ForceBegin` with its meta-time, then `ForceEnd`); one whose trace does
 /// is repaired first (`RepairBegin`); no result, the thunk is evaluated (`ForceBegin` as a miss).
-fn force_named(id: &Symbol, repairing: Option<EdgeId>, proj: Option<Projected>) -> Val {
+fn force_slot(s: SlotId, repairing: Option<ERef>, proj: Option<Rc<Projected>>) -> Val {
     let start = with(|e| {
         e.meta += 1;
-        let t = match e.nodes.get(id) {
-            Some(Node::Thunk(t)) => t.clone(),
-            Some(Node::Cell(_)) => panic!("adapton_rs: force of `{}`, a cell; get it", id),
-            None => panic!("adapton_rs: force of `{}`, which no thunk is named", id),
+        let (result, result_meta) = match e.node(s) {
+            Some(Node::Thunk(t)) => (t.result.clone(), e.result_meta(s)),
+            Some(Node::Cell(_)) => panic!("adapton_rs: force of `{}`, a cell; get it", e.name(s)),
+            None => panic!("adapton_rs: force of `{}`, which no thunk is named", e.name(s)),
         };
         let m = e.meta;
-        match &t.result {
+        match result {
             Some(r) => {
                 let eid = match repairing {
                     Some(x) => x,
+                    None if e.observing() => NO_EDGE,
                     // (as Fumola's: the edge of a force that finds a result is made with no AddEdge event)
                     None => {
-                        let seen = projected(&proj, r).unwrap_or_else(|| r.clone());
-                        e.new_edge(id.clone(), m, Action::Force(Some(seen), proj), None)
+                        let seen = projected(&proj, &r).unwrap_or_else(|| r.clone());
+                        e.new_edge(s, m, Action::Force(Some(seen), proj), None)
                     }
                 };
-                e.ev(history::Event::ForceBegin(eid, Some(t.result_meta)));
-                if !e.thunk_dirty(id) {
-                    e.ev(history::Event::ForceEnd(eid));
+                let id = e.eid(eid);
+                e.ev(history::Event::ForceBegin(id, Some(result_meta)));
+                if !e.thunk_dirty(s) {
+                    e.ev(history::Event::ForceEnd(id));
                     if log_on() {
-                        eprintln!("force {id}: cached, clean");
+                        eprintln!("force {}: cached, clean", e.name(s));
                     }
-                    Start::Hit(r.clone())
+                    Start::Hit(r)
                 } else {
-                    let nid = e.node_id(id);
+                    let nid = e.node_id(s);
                     e.ev(history::Event::RepairBegin(nid.clone()));
-                    Start::Repair(nid, eid, t.trace.clone())
+                    let trace = match e.node(s) {
+                        Some(Node::Thunk(t)) => t.trace.clone(),
+                        _ => unreachable!(),
+                    };
+                    Start::Repair(nid, eid, trace)
                 }
             }
             None => {
                 let eid = match repairing {
                     Some(x) => x,
+                    None if e.observing() => NO_EDGE,
                     None => {
-                        let x = e.new_edge(id.clone(), m, Action::Force(None, proj), None);
-                        e.ev(history::Event::AddEdge(x));
+                        let x = e.new_edge(s, m, Action::Force(None, proj), None);
+                        let id = e.eid(x);
+                        e.ev(history::Event::AddEdge(id));
                         x
                     }
                 };
-                e.ev(history::Event::ForceBegin(eid, None));
+                let id = e.eid(eid);
+                e.ev(history::Event::ForceBegin(id, None));
                 if log_on() {
-                    eprintln!("force {id}: fresh");
+                    eprintln!("force {}: fresh", e.name(s));
                 }
                 Start::Miss(eid)
             }
@@ -1100,12 +1432,24 @@ fn force_named(id: &Symbol, repairing: Option<EdgeId>, proj: Option<Projected>) 
             stat(|s| s.reuses += 1);
             v
         }
-        Start::Repair(nid, eid, trace) => repair(id, nid, eid, &trace),
+        Start::Repair(nid, eid, trace) => repair(s, nid, eid, trace),
         Start::Miss(eid) => {
             stat(|s| s.misses += 1);
-            evaluate(id, eid)
+            evaluate(s, eid)
         }
     }
+}
+
+/// What a repair finds of one edge of the trace it walks.
+enum Check {
+    /// removed from the graph
+    Gone,
+    /// not signaled
+    Clean,
+    /// signaled, and holds or not
+    Holds(bool),
+    /// a signaled force: its target to force on the edge's behalf, and the part of the result seen
+    Force(SlotId, Val, Option<Rc<Projected>>),
 }
 
 /// Algorithm 1's repair of a thunk with a signaled edge in its trace, as Fumola's `repair_step` and `repair_resume`:
@@ -1115,82 +1459,93 @@ fn force_named(id: &Symbol, repairing: Option<EdgeId>, proj: Option<Projected>) 
 /// again (Nominal Adapton's all-clean-out). All aligned: the cached result stands (`RepairEnd` aligned, `ForceEnd`).
 /// One not: the old trace leaves the graph (`RemoveEdge`), the meta-time ticks, and a new version is evaluated
 /// (`AddNode`, `RepairEnd` re-evaluated) on the same demand edge.
-fn repair(id: &Symbol, nid: history::NodeId, demand: EdgeId, trace: &[EdgeId]) -> Val {
+fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> Val {
     loop {
         let mut misaligned = false;
-        for eid in trace {
-            let edge = match with(|e| e.edges.get(eid).cloned()) {
-                Some(edge) => edge,
-                None => {
+        for r in trace.iter().copied() {
+            let check = with(|e| match e.edge(r) {
+                None => Check::Gone,
+                Some(edge) if !edge.signaled => Check::Clean,
+                Some(edge) => match &edge.action {
+                    Action::Put(a) => Check::Holds(e.node(edge.target).is_some_and(|n| a.same(n))),
+                    Action::Get(seen, p) => Check::Holds(match e.node(edge.target) {
+                        Some(Node::Cell(now)) => projected(p, now).is_some_and(|x| x.eq_dyn(&**seen)),
+                        _ => false,
+                    }),
+                    Action::Force(Some(seen), p) => match e.node(edge.target) {
+                        Some(Node::Thunk(_)) => Check::Force(edge.target, seen.clone(), p.clone()),
+                        _ => Check::Holds(false),
+                    },
+                    Action::Force(None, _) => Check::Holds(false),
+                },
+            });
+            let holds = match check {
+                Check::Gone => {
                     misaligned = true;
                     break;
                 }
-            };
-            if !edge.signaled {
-                continue;
-            }
-            let holds = match &edge.action {
-                Action::Put(a) => with(|e| e.nodes.get(&edge.target).is_some_and(|n| a.same(n))),
-                Action::Get(seen, p) => with(|e| match e.nodes.get(&edge.target) {
-                    Some(Node::Cell(now)) => projected(p, now).is_some_and(|x| x.eq_dyn(&**seen)),
-                    _ => false,
-                }),
-                Action::Force(Some(seen), p) => {
-                    let exists = with(|e| matches!(e.nodes.get(&edge.target), Some(Node::Thunk(_))));
-                    exists && {
-                        let v = force_named(&edge.target, Some(*eid), None);
-                        projected(p, &v).is_some_and(|x| x.eq_dyn(&**seen)) && !with(|e| e.thunk_dirty(&edge.target))
-                    }
+                Check::Clean => continue,
+                Check::Holds(h) => h,
+                Check::Force(target, seen, p) => {
+                    let v = force_slot(target, Some(r), None);
+                    projected(&p, &v).is_some_and(|x| x.eq_dyn(&*seen)) && !with(|e| e.thunk_dirty(target))
                 }
-                Action::Force(None, _) => false,
             };
             if !holds {
                 misaligned = true;
                 break;
             }
-            with(|e| e.set_signaled(*eid, false));
+            with(|e| e.set_signaled(r, false));
         }
         if misaligned {
             break;
         }
-        if !with(|e| trace.iter().any(|x| e.edges.get(x).is_some_and(|x| x.signaled))) {
+        if !with(|e| trace.iter().any(|r| e.signaled(*r))) {
             let r = with(|e| {
                 e.ev(history::Event::RepairEnd(nid.clone(), history::RepairOutcome::Aligned));
-                e.ev(history::Event::ForceEnd(demand));
-                match e.nodes.get(id) {
+                let id = e.eid(demand);
+                e.ev(history::Event::ForceEnd(id));
+                if log_on() {
+                    eprintln!("force {}: cached, repaired", e.name(s));
+                }
+                match e.node(s) {
                     Some(Node::Thunk(t)) => t.result.clone().expect("adapton_rs: a repaired thunk's result"),
                     _ => unreachable!(),
                 }
             });
-            if log_on() {
-                eprintln!("force {id}: cached, repaired");
-            }
             stat(|s| s.reuses += 1);
             return r;
         }
     }
     with(|e| {
-        for x in trace {
-            e.remove_edge(*x);
+        // (performance mode: the old trace left for the evaluation to take up again)
+        let h = e.history_on;
+        if h {
+            for r in trace.iter() {
+                e.remove_edge(*r);
+            }
         }
         e.meta += 1;
-        if let Some(Node::Thunk(t)) = e.nodes.get_mut(id) {
-            t.trace = Rc::new(vec![]);
+        if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
+            if h {
+                t.trace = Rc::new([]);
+            }
             t.result = None;
         }
         let m = e.meta;
         if e.history_on {
-            e.versions.insert(id.clone(), m);
+            e.shist[s as usize].version = m;
         }
-        e.log_node(id, m);
-        e.ev(history::Event::AddNode(history::NodeId { space: Some(id.clone()), meta_time: m }));
+        e.log_node(s, m);
+        let name = e.name(s).clone();
+        e.ev(history::Event::AddNode(history::NodeId { space: Some(name), meta_time: m }));
         e.ev(history::Event::RepairEnd(nid, history::RepairOutcome::Reevaluated));
+        if log_on() {
+            eprintln!("force {}: re-evaluated", e.name(s));
+        }
     });
-    if log_on() {
-        eprintln!("force {id}: re-evaluated");
-    }
     stat(|s| s.reevaluations += 1);
-    evaluate(id, demand)
+    evaluate(s, demand)
 }
 
 /// Run a thunk's body, as Fumola's cache miss and `force_end`: its edges are its trace; at the end the meta-time
@@ -1198,23 +1553,32 @@ fn repair(id: &Symbol, nid: history::NodeId, demand: EdgeId, trace: &[EdgeId]) -
 /// (`ForceEnd`; its action now the result, its meta-times the evaluation's, aligned, unless the thunk ends with a
 /// signaled edge in its trace -- a later re-evaluation re-allocated a name it had used -- then signaled: Nominal
 /// Adapton's all-clean-out; `UpdateEdge`).
-fn evaluate(id: &Symbol, demand: EdgeId) -> Val {
+fn evaluate(s: SlotId, demand: ERef) -> Val {
     let body = with(|e| {
-        let t = match e.nodes.get(id) {
-            Some(Node::Thunk(t)) => t.clone(),
+        let (body, space, old) = match e.node(s) {
+            Some(Node::Thunk(t)) => (t.body.clone(), t.space.clone(), t.trace.clone()),
             _ => unreachable!(),
         };
-        if e.stack.iter().any(|f| &f.node == id) {
-            panic!("adapton_rs: `{}` forces itself", id);
+        if e.stack.iter().any(|f| f.node == s) {
+            panic!("adapton_rs: `{}` forces itself", e.name(s));
         }
-        for old in t.trace.iter() {
-            e.remove_edge(*old);
-        }
-        let saved_space = std::mem::replace(&mut e.space, t.space.clone());
-        let version = e.version(id);
+        let old = if e.history_on {
+            for r in old.iter() {
+                e.remove_edge(*r);
+            }
+            Rc::from([])
+        } else {
+            for r in old.iter() {
+                e.pend(*r);
+            }
+            old
+        };
+        let saved_space = std::mem::replace(&mut e.space, space);
+        let version = e.version(s);
         let meta_begin = e.meta;
-        e.stack.push(Frame { node: id.clone(), version, meta_begin, trace: vec![], saved_space });
-        t.body
+        let fstart = e.trace_buf.len();
+        e.stack.push(Frame { node: s, version, meta_begin, fstart, saved_space, old, opos: 0 });
+        body
     });
     let v = body.run();
     with(|e| {
@@ -1222,27 +1586,36 @@ fn evaluate(id: &Symbol, demand: EdgeId) -> Val {
         let frame = e.stack.pop().expect("adapton_rs: the stack");
         e.space = frame.saved_space;
         let m = e.meta;
-        let trace = Rc::new(frame.trace);
-        if let Some(Node::Thunk(t)) = e.nodes.get_mut(id) {
+        for r in frame.old.iter() {
+            e.unpend(*r);
+        }
+        let trace: Rc<[ERef]> = Rc::from(&e.trace_buf[frame.fstart..]);
+        e.trace_buf.truncate(frame.fstart);
+        if let Some(Node::Thunk(t)) = &mut e.slots[s as usize].node {
             t.result = Some(v.clone());
-            t.result_meta = m;
             t.trace = trace.clone();
         }
-        e.log_node(id, frame.version);
-        e.ev(history::Event::ForceEnd(demand));
-        if let Some(edge) = e.edges.get_mut(&demand) {
+        if e.history_on {
+            e.shist[s as usize].result_meta = m;
+        }
+        e.log_node(s, frame.version);
+        let id = e.eid(demand);
+        e.ev(history::Event::ForceEnd(id));
+        if let Some(edge) = e.edge_mut(demand) {
             let p = match &edge.action {
                 Action::Force(_, p) => p.clone(),
                 _ => None,
             };
             edge.action = Action::Force(Some(projected(&p, &v).unwrap_or_else(|| v.clone())), p);
-            edge.meta_times = (frame.meta_begin, m);
             edge.signaled = false;
+            if e.history_on {
+                e.hist[demand.idx as usize].meta_times = (frame.meta_begin, m);
+            }
         }
-        if trace.iter().any(|x| e.edges.get(x).is_some_and(|x| x.signaled)) {
+        if trace.iter().any(|r| e.signaled(*r)) {
             e.set_signaled(demand, true);
         }
-        e.ev(history::Event::UpdateEdge(demand));
+        e.ev(history::Event::UpdateEdge(id));
         e.log_edge(demand);
     });
     v

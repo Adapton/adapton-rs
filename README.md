@@ -52,6 +52,44 @@ new semantics is proposed there, as a pull request updating the standard, named 
 file (normally `main`) while the three implementations follow it. See its
 [WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
 
+## The engine's graph, and what it costs
+
+Since 2026-12-15 (Adapton/adapton-rs#6) the engine has the shape of [adapton-ml](https://github.com/Adapton/adapton-ml)'s
+after Adapton/adapton-ml#4, which took its ideas from Jane Street's Incremental:
+
+- **The graph by index.** A name is looked up once, by its symbol's own hash, to find its *slot*; a slot holds the
+  node and its readers; an edge holds its source's and target's slots; a thunk's trace is an array of edge
+  references. Slots and edges sit in two arenas. An edge reference carries a generation: in performance mode a removed
+  edge's place is used again, and a reference to the removed edge no longer finds it. Reader lists drop removed
+  edges lazily, once they are half.
+- **Performance mode only:** the top level records no edges (it reads as Incremental's observers do), and a thunk
+  that re-evaluates takes up its old edges again where it reads the same names at the same point of its trace.
+- **History-only fields kept apart**, filled in history mode only: an edge is 48 bytes in performance mode.
+- `scratch` runs on a copy of the engine (time linear in the graph; everything is an index, so the copy needs no
+  pointer fixed) and puts the original back, as adapton-ml's does. Before, the graph was im_rc persistent maps and
+  `scratch` was O(1).
+
+History mode's output is byte for byte what it was; performance mode's counts and outputs too. On CI
+(adapton-consensus's `bench-rs-perf` branch, runs 49618073885 and 49618073949; before, after and adapton-ml
+alternating in one job; medians):
+
+| benchmark | first run (ms): before → after (ml) | repair: before → after (ml) | peak (MB): before → after (ml) |
+|---|---|---|---|
+| list tree, merge sort, edits on the tree, 100,000, K 3 | 2,215 → 402 (947) | 3.3 ms → 0.53 ms (0.58) | 1,944 → 296 (489) |
+| list tree, merge sort, 300,000 | 8,827 → 1,525 (3,575) | 5.6 ms → 0.80 ms (0.83) | 7,228 → 976 (1,613) |
+| list tree, tree alone, 100,000 | 1,330 → 186 (479) | 448 → 64 µs (66) | 1,283 → 175 (242) |
+| merge sort (report 92's), 100,000, K 3 | 2,564 → 469 (935) | 356 ms → 7.9 ms (9.0) | 1,365 → 215 (259) |
+| merge sort, 100,000, K 6 | 329 → 108 (191) | 16.0 → 1.10 ms (1.56) | 211 → 59 (73) |
+| typecheck, small, 5,000 definitions | 747 → 115 (224) | 195 → 38 µs (39) | 466 → 64 (68) |
+| typecheck, large, 5,000 definitions | 841 → 156 (223) | 277 → 62 µs (49) | 513 → 100 (73) |
+
+The merge sort's repair on the list tree (0.53 ms at 100,000) is now below Rust's own sort of the edited input (1.7
+ms). Two of the gains are in the libraries, not the engine: a list editor's previous cells as a persistent stack (a
+walk to the n-th element had copied a vector at every step, O(n^2): a removal near the end of 100,000 elements took
+over a second on a laptop before any repair), and a
+loop's inputs shared with its thunks instead of copied. Typecheck's large shape is the one place behind adapton-ml: its
+driver copies each definition's expression tree deeply where OCaml shares it.
+
 ## Collections
 
 `list` (cells linked by name, with an editor) and `level_tree` (Pugh and Teitelbaum's level trees; the chunked merge

@@ -2,6 +2,8 @@
 //! rest of the list after it is named by that symbol, so an edit in one place leaves every other cell's name, and so
 //! everything computed from the cells unchanged, alone.
 
+use std::rc::Rc;
+
 use crate::{cell, get, put, Cell, Data, Symbol};
 
 /// A list: empty, or an element, its symbol, and the cell holding the rest (Fumola: `List<X>`).
@@ -47,28 +49,68 @@ pub fn size<X: Data>(list: &List<X>) -> usize {
 pub struct Editor<X> {
     /// The cell at the cursor: the list from here on.
     pub cursor: Cell<List<X>>,
-    /// The cells before the cursor, the nearest last, for moving back.
-    pub previous: Vec<Cell<List<X>>>,
+    /// The cells before the cursor, the nearest first, for moving back.
+    pub previous: Previous<X>,
+}
+
+/// The cells before an editor's cursor, the nearest first: a persistent stack (Fumola's and adapton-ml's editors keep a
+/// list), so that moving on shares the stack instead of copying it. (A vector here was copied at every step: a walk to
+/// the n-th element cost O(n^2), a removal near the end of a 100,000-element list over a second.)
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct Previous<X>(Option<PreviousCell<X>>);
+/// One cell of a [`Previous`] stack: the nearest cell, and the ones before it.
+pub type PreviousCell<X> = Rc<(Cell<List<X>>, Previous<X>)>;
+impl<X> Clone for Previous<X> {
+    fn clone(&self) -> Self {
+        Previous(self.0.clone())
+    }
+}
+impl<X> Previous<X> {
+    /// No cells.
+    pub fn empty() -> Previous<X> {
+        Previous(None)
+    }
+    /// The nearest cell, and the cells before it.
+    pub fn pop(&self) -> Option<(Cell<List<X>>, Previous<X>)> {
+        self.0.as_ref().map(|r| (r.0.clone(), r.1.clone()))
+    }
+    /// The cells, the nearest first.
+    pub fn to_vec(&self) -> Vec<Cell<List<X>>> {
+        let mut out = vec![];
+        let mut cur = &self.0;
+        while let Some(r) = cur {
+            out.push(r.0.clone());
+            cur = &r.1 .0;
+        }
+        out
+    }
+}
+/// (a long stack dropped a cell at a time, not by recursion)
+impl<X> Drop for Previous<X> {
+    fn drop(&mut self) {
+        let mut cur = self.0.take();
+        while let Some(rc) = cur {
+            match Rc::try_unwrap(rc) {
+                Ok((_, mut rest)) => cur = rest.0.take(),
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 /// An editor at the cell `c` (Fumola: `List.Edit.cursor`).
 pub fn cursor<X>(c: Cell<List<X>>) -> Editor<X> {
-    Editor { cursor: c, previous: vec![] }
+    Editor { cursor: c, previous: Previous::empty() }
 }
 
 /// One element on (Fumola: `List.Edit.next`); `None` at the end.
 pub fn next<X: Data>(ed: &Editor<X>) -> Option<Editor<X>> {
-    get(&ed.cursor).map(|c| {
-        let mut previous = ed.previous.clone();
-        previous.push(ed.cursor.clone());
-        Editor { cursor: c.next, previous }
-    })
+    get(&ed.cursor).map(|c| Editor { cursor: c.next, previous: Previous(Some(Rc::new((ed.cursor.clone(), ed.previous.clone())))) })
 }
 
 /// One element back (Fumola: `List.Edit.previous`); `None` at the start.
 pub fn previous<X: Data>(ed: &Editor<X>) -> Option<Editor<X>> {
-    let mut previous = ed.previous.clone();
-    previous.pop().map(|cursor| Editor { cursor, previous })
+    ed.previous.pop().map(|(cursor, previous)| Editor { cursor, previous })
 }
 
 /// Replace the element at the cursor, keeping its symbol (Fumola: `List.Edit.replace`); `None` at the end.
