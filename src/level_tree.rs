@@ -281,7 +281,9 @@ fn leaf_sort<X: Data>(args: &(Symbol, InChunk<X>, Thunk<ChunkList<X>>, Le<X>)) -
 fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
     let (xc0, i0, yc0, j0, k, nil, le) = args;
     let (mut xc, mut i, mut yc, mut j) = (xc0.clone(), *i0, yc0.clone(), *j0);
-    let mut acc: Vec<(X, Symbol)> = Vec::new();
+    // (room for a chunk of the expected length, 2^K, from the start; what is left over is given back when the chunk
+    // goes out, so a chunk's vector is as long as the chunk)
+    let mut acc: Vec<(X, Symbol)> = Vec::with_capacity(1 << (*k).min(10));
     loop {
         let take_x = match (&xc, &yc) {
             (None, None) => {
@@ -290,6 +292,7 @@ fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64
                 }
                 counters::add("chunkMerged", acc.len() as u64);
                 let name = acc[0].1.clone();
+                acc.shrink_to_fit();
                 return Some(ChunkCell { chunk: Rc::new(acc), name, next: nil.clone() });
             }
             (Some(_), None) => true,
@@ -301,6 +304,7 @@ fn chunk_merge_by<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64
             counters::add("chunkMerged", acc.len() as u64);
             let next = thunk(e.1.clone(), chunk_merge_by::<X>, (xc, i, yc, j, *k, nil.clone(), *le));
             let name = acc[0].1.clone();
+            acc.shrink_to_fit();
             return Some(ChunkCell { chunk: Rc::new(acc), name, next });
         }
         acc.push(e);
