@@ -21,6 +21,7 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use crate::{cell, cell_at, force, get, put, thunk, Cell, Data, Symbol, Thunk};
 
@@ -56,7 +57,9 @@ impl<X, S> fmt::Debug for StepPtr<X, S> {
 pub struct Loop<X, S> {
     name: Symbol,
     symbols: Vec<Symbol>,
-    inputs: Vec<X>,
+    /// (each shared by the loop and its chunk's thunk, not copied into the thunk: an `Rc` prints, compares and hashes
+    /// as what it holds, so the thunk is the same thunk as before, and the history the same)
+    inputs: Vec<Rc<X>>,
     values: Vec<Cell<S>>,
     init: Cell<S>,
     chunks: Vec<(usize, usize)>,
@@ -78,7 +81,7 @@ pub fn node_name(name: &Symbol, s: &Symbol) -> Symbol {
     name.call(&s.tag("node"))
 }
 
-type ChunkArgs<X, S> = (StepPtr<X, S>, Cell<S>, Vec<(Symbol, X, Cell<S>)>);
+type ChunkArgs<X, S> = (StepPtr<X, S>, Cell<S>, Vec<(Symbol, Rc<X>, Cell<S>)>);
 
 // a chunk: each of its steps in order, its value from the one before, put in its destination
 fn run_chunk<X: Data, S: Data>(args: &ChunkArgs<X, S>) {
@@ -136,7 +139,7 @@ impl<X: Data, S: Data> Loop<X, S> {
     /// should be a plain function, so that its thunks are the same across a re-run.
     pub fn new(name: Symbol, k: u64, items: Vec<(Symbol, X)>, init: S, f: StepFn<X, S>) -> Loop<X, S> {
         let n = items.len();
-        let (symbols, inputs): (Vec<Symbol>, Vec<X>) = items.into_iter().unzip();
+        let (symbols, inputs): (Vec<Symbol>, Vec<Rc<X>>) = items.into_iter().map(|(s, x)| (s, Rc::new(x))).unzip();
         let values = symbols.iter().map(|s| cell_at(value_name(&name, s))).collect();
         let init = cell(name.call(&Symbol::text("init")), init);
         let starts: Vec<usize> = (0..n).filter(|&i| i == 0 || symbols[i].whole_level() >= k).collect();
@@ -164,7 +167,7 @@ impl<X: Data, S: Data> Loop<X, S> {
 
     /// Give step `i` a new input; [`run`](Loop::run) then repairs from it (its whole chunk re-runs).
     pub fn replace(&mut self, i: usize, x: X) {
-        self.inputs[i] = x;
+        self.inputs[i] = Rc::new(x);
         self.chunk_thunk(self.chunk_of[i]);
     }
 
