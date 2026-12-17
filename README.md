@@ -45,6 +45,12 @@ and edge ids (from 1001), and `history::into_json` writes them in the JSON of Fu
 
 ## Consensus
 
+[Standard v6](https://github.com/Adapton/adapton-consensus/pull/25) checks the eight manifest histories,
+including two rename cases and a scope edit that changes the target of a use without changing its type.
+The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
+adds 155 bounded histories and 4,499 demands. Each output must agree with a fresh checker. The suite compares
+normalized graph histories including edge status. Timing and crossover positions are experimental results.
+
 CI's `consensus` job checks this crate against the **standard**: the history that Fumola, adapton-rs and adapton-ml
 agreed on for the experiments in [adapton-consensus](https://github.com/Adapton/adapton-consensus), where no
 implementation is canonical. A change that alters the history fails the job, which names the first differing item; a
