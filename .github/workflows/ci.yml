@@ -107,6 +107,8 @@ jobs:
           repository: Adapton/adapton-consensus
           ref: ${{ steps.ref.outputs.ref }}
           path: consensus
+      - name: Require the n-ary trie suite (v7 or later)
+        run: test "$(cat consensus/standard/VERSION)" -ge 7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
