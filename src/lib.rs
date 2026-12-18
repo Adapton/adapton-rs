@@ -1694,6 +1694,26 @@ mod tests {
     }
 
     #[test]
+    fn quiet_sibling_has_a_bounded_reader_list() {
+        set_mode(Mode::Performance);
+        let x = cell(sym!(x), 0u64);
+        let y = cell(sym!(y), 0u64);
+        let total = thunk(sym!(sum), add, (x.clone(), y.clone()));
+        let root = thunk(sym!(root), twice, total);
+        assert_eq!(force(&root), 0);
+        for i in 1..=100 {
+            put(&x, i % 2);
+            assert_eq!(force(&root), 2 * (i % 2));
+            let size = graph_size();
+            assert_eq!((size.nodes, size.edges, size.readers), (4, 3, 3));
+            // Compaction allows a small number of inactive slots.
+            with(|e| assert!(e.slots.iter().all(|s| s.readers.len() <= 10)));
+        }
+        put(&y, 7);
+        assert_eq!(force(&root), 14);
+    }
+
+    #[test]
     fn repair_reruns_what_changed_only() {
         reset();
         reset_stats();
