@@ -38,25 +38,19 @@ removed with it. See the [crate documentation](src/lib.rs) for the semantics.
 With `ADAPTON_HISTORY=1` (or `set_history_mode(true)`) the engine runs Fumola's default mode and keeps its history:
 `history()` returns every event, node version and edge, with Fumola's meta-times, node ids `(space, time, meta-time)`
 and edge ids (from 1001), and `history::into_json` writes them in the JSON of Fumola's `IntoJSON`
-(`{ "events": [...], "nodes": [...], "edges": [...] }`). The same program logs the same history in Fumola, here and in
-[adapton-ml](https://github.com/Adapton/adapton-ml), up to how each language prints values and thunk bodies;
-[adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge sort.
+(`{ "events": [...], "nodes": [...], "edges": [...] }`). The shared checker normalizes language-specific printing of values and thunk bodies.
 `tests/history.rs` checks Fumola's own tests' event lists. Performance mode, the default, keeps no history.
 
 ## Consensus
 
-[Standard v6](https://github.com/Adapton/adapton-consensus/pull/25) checks the eight manifest histories,
-including two rename cases and a scope edit that changes the target of a use without changing its type.
-The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
-adds 155 bounded histories and 4,499 demands. Each output must agree with a fresh checker. The suite compares
-normalized graph histories including edge status. Timing and crossover positions are experimental results.
+CI uses [`consensus-ref`](consensus-ref) to select the [adapton-consensus](https://github.com/Adapton/adapton-consensus) checkout.
+Run the shared experiments with that checkout to reproduce the check. The checker compares
+outputs with fresh computations and normalized DCG histories with the standard.
+Timing and crossover points are measured separately.
 
-CI's `consensus` job checks this crate against the **standard**: the history that Fumola, adapton-rs and adapton-ml
-agreed on for the experiments in [adapton-consensus](https://github.com/Adapton/adapton-consensus), where no
-implementation is canonical. A change that alters the history fails the job, which names the first differing item; a
-new semantics is proposed there, as a pull request updating the standard, named in this repository's `consensus-ref`
-file (normally `main`) while the three implementations follow it. See its
-[WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
+This port is a **Core** member. Propose changes to the expected history in adapton-consensus.
+Adoption requires every Core implementation to reproduce the proposal.
+See the [adoption process](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md) and [member status](https://github.com/Adapton/adapton-consensus/blob/main/members.json).
 
 ## The engine's graph, and what it costs
 
@@ -103,7 +97,7 @@ sort with the balanced cut and lazy merges; demand stopped at a level boundary) 
 ported with the same names, shapes and costs. Symbols hash exactly as Fumola's do, so the same input gives the same
 levels, chunks and trees in both.
 
-For the second consensus experiment, `typecheck` (a toy of Hazel report 98's statics kept up to date across edits),
+For the consensus experiment, `typecheck` (a toy of Hazel report 98's statics kept up to date across edits),
 three pieces follow [adapton-ml](https://github.com/Adapton/adapton-ml)'s (Adapton/adapton-ml#3), with the same names,
 shapes and order of puts:
 
@@ -148,8 +142,8 @@ without it. Every repair is checked against a sort from scratch, outside the clo
 - **Memory over kept edits grows with the input** for the whole output (0.03 MB an edit at 50,000, 0.87 at
   1,000,000); what holds it is not yet measured.
 
-Measured on adapton-rs 0.1.1, every result checked element for element against a sort from scratch; the report's
-first version measured 0.1.0, whose missing allocation edges could lose an element after kept edits (fixed in 0.1.1).
+The benchmark checks every result element by element against a sort from scratch. A regression test
+covers missing allocation edges that once allowed a kept edit to lose an element.
 
 ### Crossover plots
 
@@ -356,7 +350,7 @@ On GitHub, [`ci.yml`](.github/workflows/ci.yml) runs on every push and pull requ
 
 - **correctness**: [`tools/correctness.py`](tools/correctness.py) runs report 92's and report 95's benches at small sizes, in
   both of the crate's modes (performance, and history with `ADAPTON_HISTORY=1`), and fails on any result that differs from
-  a sort from scratch; with report 95's agreement tests and the search over small inputs that found 0.1.0's bug. Timings
+  a sort from scratch; with report 95's agreement tests and the search over small inputs that found the missing allocation edges. Timings
   are ignored here.
 - **reports**: each script above at a small size, so they keep working; the pages are the `reports-quick` artifact.
 
