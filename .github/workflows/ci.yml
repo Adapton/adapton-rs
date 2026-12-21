@@ -112,15 +112,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: consensus/drivers/rust
-      # (every binary the driver's Cargo.toml names: consensus, typecheck, and listtree where the standard's branch has
-      # it; tools/run.py finds each beside consensus)
+          workspaces: self/experiments
+      # Build all four local binaries together. The runner finds them beside consensus.
       - name: The Rust driver, built with this pull request's adapton-rs
         run: |
-          mkdir -p consensus/impl && ln -s "$PWD/self" consensus/impl/adapton-rs
-          cd consensus/drivers/rust && cargo build --release
+          cd self/experiments && cargo build --release --locked
       - name: Against the standard
-        run: python3 consensus/tools/run.py --standard --out out --rust consensus/drivers/rust/target/release/consensus
+        run: python3 consensus/tools/run.py --standard --out out --rust self/experiments/target/release/consensus
       - name: The report
         if: always()
         run: cat out/report.md >> "$GITHUB_STEP_SUMMARY" || true
