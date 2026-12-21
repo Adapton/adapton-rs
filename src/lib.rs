@@ -887,6 +887,13 @@ impl Engine {
     /// an edge's status set, with an `EdgeSignaled` or `EdgeAligned` event and the edge as it now stands
     fn set_signaled(&mut self, r: ERef, signaled: bool) {
         if let Some(edge) = self.edge_mut(r) {
+            if edge.source != TOP {
+                if signaled {
+                    stat(|s| s.edge_signals += 1);
+                } else {
+                    stat(|s| s.edge_alignments += 1);
+                }
+            }
             edge.signaled = signaled;
             let id = self.eid(r);
             self.ev(if signaled { history::Event::EdgeSignaled(id) } else { history::Event::EdgeAligned(id) });
@@ -1379,10 +1386,24 @@ pub struct Stats {
     pub reevaluations: u64,
     /// forces answered from a cached result, after a repair found every input unchanged
     pub reuses: u64,
+    /// Live dependencies explicitly signaled, excluding the outer caller.
+    pub edge_signals: u64,
+    /// Successful explicit alignment decisions during repair.
+    pub edge_alignments: u64,
+    /// Repairs that retained the cached result.
+    pub aligned_repairs: u64,
+    /// Attempts to validate signaled dependencies, including failed checks.
+    pub repair_checks: u64,
 }
 /// The engine's statistics.
 pub fn stats() -> Stats {
     STATS.with(|s| s.get())
+}
+/// Snapshot the ten v8 counts without changing the six-field timeEnd encoding.
+pub fn count_vector_v8() -> [u64; 10] {
+    let s = stats();
+    [s.puts, s.gets, s.forces, s.misses, s.reevaluations, s.reuses,
+     s.edge_signals, s.edge_alignments, s.aligned_repairs, s.repair_checks]
 }
 /// Clear the statistics.
 pub fn reset_stats() {
@@ -1526,18 +1547,21 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
             let check = with(|e| match e.edge(r) {
                 None => Check::Gone,
                 Some(edge) if !edge.signaled => Check::Clean,
-                Some(edge) => match &edge.action {
-                    Action::Put(a) => Check::Holds(e.node(edge.target).is_some_and(|n| a.same(n))),
-                    Action::Get(seen, p) => Check::Holds(match e.node(edge.target) {
-                        Some(Node::Cell(now)) => projected(p, now).is_some_and(|x| x.eq_dyn(&**seen)),
-                        _ => false,
-                    }),
-                    Action::Force(Some(seen), p) => match e.node(edge.target) {
-                        Some(Node::Thunk(_)) => Check::Force(edge.target, seen.clone(), p.clone()),
-                        _ => Check::Holds(false),
-                    },
-                    Action::Force(None, _) => Check::Holds(false),
-                },
+                Some(edge) => {
+                    stat(|s| s.repair_checks += 1);
+                    match &edge.action {
+                        Action::Put(a) => Check::Holds(e.node(edge.target).is_some_and(|n| a.same(n))),
+                        Action::Get(seen, p) => Check::Holds(match e.node(edge.target) {
+                            Some(Node::Cell(now)) => projected(p, now).is_some_and(|x| x.eq_dyn(&**seen)),
+                            _ => false,
+                        }),
+                        Action::Force(Some(seen), p) => match e.node(edge.target) {
+                            Some(Node::Thunk(_)) => Check::Force(edge.target, seen.clone(), p.clone()),
+                            _ => Check::Holds(false),
+                        },
+                        Action::Force(None, _) => Check::Holds(false),
+                    }
+                }
             });
             let holds = match check {
                 Check::Gone => {
@@ -1563,6 +1587,7 @@ fn repair(s: SlotId, nid: history::NodeId, demand: ERef, trace: Rc<[ERef]>) -> V
         }
         if !with(|e| trace.iter().any(|r| e.signaled(*r))) {
             let r = with(|e| {
+                stat(|s| s.aligned_repairs += 1);
                 e.ev(history::Event::RepairEnd(nid.clone(), history::RepairOutcome::Aligned));
                 let id = e.eid(demand);
                 e.ev(history::Event::ForceEnd(id));
