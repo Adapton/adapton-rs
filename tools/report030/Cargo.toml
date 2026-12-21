@@ -1,0 +1,17 @@
+[package]
+name = "report030"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/Adapton/adapton-rs"
+publish = false
+
+[dependencies]
+adapton-rs = { path = "../.." }   # the crate as it is in this checkout, so a rerun measures today's adapton-rs
+salsa = "0.28.7"
+
+[profile.release]
+debug = 1
+
+# (its own workspace, apart from adapton-rs's: salsa stays out of the library's lock file)
+[workspace]
