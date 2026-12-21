@@ -185,9 +185,47 @@ pub struct EdgeItem {
     pub edge: Edge,
 }
 
+/// Stored evidence for one site in a settled history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    /// Previous node version, if present.
+    pub before: Option<NodeId>,
+    /// Current node version, if present.
+    pub after: Option<NodeId>,
+    /// Cell or cached result.
+    pub kind: &'static str,
+    /// Net stored-value comparison.
+    pub relation: &'static str,
+}
+
+/// A completed demand at an exact prefix of the execution log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    /// Length of the completed event prefix.
+    pub count: usize,
+    /// Previous prefix for this root.
+    pub previous: Option<usize>,
+    /// Root version at completion.
+    pub root: NodeId,
+    /// One row per named site.
+    pub comparisons: Vec<Comparison>,
+}
+
+fn checkpoint_json(c: &Checkpoint) -> String {
+    let id = |v: &Option<NodeId>| v.as_ref().map(node_id_json).unwrap_or_else(|| "null".into());
+    let previous = c.previous.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
+    let rows = array(&c.comparisons, |r| format!(
+        r#"{{"before":{},"after":{},"kind":{},"relation":{}}}"#,
+        id(&r.before), id(&r.after), js(r.kind), js(r.relation)));
+    format!(r#"{{"eventCount":{},"previousEventCount":{},"root":{},"comparisons":{}}}"#,
+            c.count, previous, node_id_json(&c.root), rows)
+}
+
 /// The whole history (Fumola: `History`): persistent vectors, so a copy costs O(1) and `scratch` puts it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
+    /// Optional settled observations in demand order.
+    pub checkpoints: im_rc::Vector<Checkpoint>,
     /// every event, in order
     pub events: im_rc::Vector<EventItem>,
     /// every node version as made, and each thunk version again when its evaluation ended
@@ -325,10 +363,17 @@ pub fn edge_json(e: &Edge) -> String {
 /// The whole history in Fumola's JSON: `{ "events": [...], "nodes": [...], "edges": [...] }`, as `IntoJSON`'s
 /// `fromEvents`, `fromNodeHistoryItems` and `fromEdgeHistoryItems` write each part.
 pub fn into_json(h: &History) -> String {
-    format!(
+    let mut json = format!(
         "{{ \"events\": \n{}\n,\n\"nodes\": \n{}\n,\n\"edges\": \n{}\n\n}}",
         array(h.events.iter(), event_json),
         array(h.nodes.iter(), |n| format!("{{ \"metaTime\":{}, \"nodeId\": {}, \"node\": {}}}", n.meta_time, node_id_json(&n.node_id), node_json(&n.node))),
         array(h.edges.iter(), |e| format!("{{ \"metaTime\":{}, \"edgeId\": {}, \"edge\": {}}}", e.meta_time, edge_id_json(e.edge_id), edge_json(&e.edge)))
-    )
+    );
+    if !h.checkpoints.is_empty() {
+        json.pop();
+        json.push_str(r#","checkpoints":"#);
+        json.push_str(&array(h.checkpoints.iter(), checkpoint_json));
+        json.push('}');
+    }
+    json
 }

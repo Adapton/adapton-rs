@@ -94,6 +94,8 @@ pub use symbol::{geometric_pack, Kind, Symbol, LEVEL_UNIT};
 
 pub mod counters;
 pub mod history;
+mod checkpoint;
+pub use checkpoint::checkpoint;
 pub mod level_tree;
 pub mod hash_trie;
 pub mod list;
@@ -524,6 +526,7 @@ struct Engine {
     history_on: bool,
     /// (history) the log
     history: history::History,
+    baselines: std::collections::HashMap<SlotId, checkpoint::Baseline>,
 }
 impl Default for Engine {
     fn default() -> Engine {
@@ -544,6 +547,7 @@ impl Default for Engine {
             meta: 0,
             history_on: history_env(),
             history: history::History::default(),
+            baselines: Default::default(),
         }
     }
 }

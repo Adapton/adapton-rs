@@ -26,6 +26,7 @@ fn direct_counts_without_history() {
         let u = thunk(sym!(outer), outer, t.clone());
         let mut previous = None;
         let mut checkpoint = |expected, changes| {
+            adapton_rs::checkpoint(&u);
             if !matches!(mode, Mode::History) { return; }
             let h = history();
             let counts = count_vector_v8();
@@ -61,6 +62,7 @@ fn direct_counts_without_history() {
         checkpoint([3,1,1], [true,false,false]);
         check(5);
         let h = history();
+        assert_eq!(h.checkpoints.len(), if matches!(mode, Mode::History) { 5 } else { 0 });
         assert_eq!(h.events.is_empty() && h.nodes.is_empty() && h.edges.is_empty(), !matches!(mode, Mode::History));
     }
 }
