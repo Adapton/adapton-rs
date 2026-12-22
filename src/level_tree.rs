@@ -408,7 +408,8 @@ pub(crate) fn leaf_sorted_by_for<X: Data>(name: &Symbol, elems: &InChunk<X>, nil
     leaf_sorted_by(name, elems, nil, le)
 }
 #[allow(clippy::type_complexity)]
-pub(crate) fn chunk_merge_by_for<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
+#[doc(hidden)]
+pub fn chunk_merge_by_for<X: Data>(args: &(ChunkList<X>, usize, ChunkList<X>, usize, u64, Thunk<ChunkList<X>>, Le<X>)) -> ChunkList<X> {
     chunk_merge_by(args)
 }
 

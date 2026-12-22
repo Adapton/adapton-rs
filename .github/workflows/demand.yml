@@ -1,0 +1,23 @@
+name: Merge demand in Rust
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/report030/src/bin/demand/**', 'tools/report030/demand.py', '.github/workflows/demand.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: tools/report030
+        shell: bash
+        run: |
+          rustc -V
+          lscpu
+          cargo build --locked --release --bin demand
+          python3 demand.py | tee demand.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-demand
+          path: tools/report030/demand.log
