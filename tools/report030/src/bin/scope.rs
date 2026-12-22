@@ -53,7 +53,7 @@ fn main() {
     assert_eq!(a.len(), 7, "scope WIDTH N K SEED CLIENT MODE");
     let width = a[1].parse().unwrap();
     assert!(matches!(width, 1 | 8));
-    assert!(matches!(a[5].as_str(), "general" | "bespoke" | "peer" | "fresh"));
+    assert!(matches!(a[5].as_str(), "general" | "bespoke" | "peer" | "incremental" | "fresh"));
     assert!(matches!(a[6].as_str(), "check" | "time"));
     let t = Trial {
         n: a[2].parse().unwrap(),
@@ -211,6 +211,54 @@ fn scope(t: &Trial, width: usize, general: bool) {
             })
             .collect::<Vec<_>>()
     };
+    if std::env::args().nth(5).unwrap()=="incremental" {
+        use incremental::{Incr, IncrState};
+        fn tree(xs: &[Incr<Arc<Results>>]) -> Incr<Arc<Results>> {
+            if xs.len() == 1 { return xs[0].clone(); }
+            let (left, right) = xs.split_at(xs.len()/2);
+            tree(left).map2(&tree(right), |a,b| Arc::new(Results::Both(a.clone(), b.clone())))
+        }
+        t.run(
+            || {
+                let state = IncrState::new_with_height(4 * parts.len() + 32);
+                let mut env = state.constant([0i32; 8]);
+                let mut vars = Vec::new();
+                let mut outputs = Vec::new();
+                for part in &parts {
+                    let input = state.var(part.clone());
+                    let checked = input.map2(&env, |lines, prior| {
+                        let mut next = *prior;
+                        let (local, mask, result) = scan(lines, |key| prior[key]);
+                        for j in 0..8 {
+                            if mask & (1 << j) != 0 { next[j] = local[j]; }
+                        }
+                        (next, Arc::new(result))
+                    });
+                    vars.push(input);
+                    env = checked.map(|pair| pair.0);
+                    outputs.push(checked.map(|pair| Arc::new(Results::Leaf(pair.1.clone()))));
+                }
+                let observer = tree(&outputs).observe();
+                (state, vars, observer, None)
+            },
+            |(state, vars, observer, out), i| {
+                if i > 0 {
+                    let j = owner[ids[(i - 1) / 2]].0;
+                    let mut x = parts[j].clone();
+                    x.2 = omit(i);
+                    vars[j].set(x);
+                }
+                state.stabilise();
+                *out = Some(observer.value());
+            },
+            |(_, _, _, out), i| {
+                let mut values = Vec::new();
+                out.as_ref().unwrap().read(&mut values);
+                assert_eq!(values, oracle(i));
+            },
+        );
+        return;
+    }
     if std::env::args().nth(5).unwrap()=="peer" {
         // Salsa inputs must be Send + Sync. Prepare the same immutable chunks
         // with Arc in place of Rc, outside setup as for the other clients.
