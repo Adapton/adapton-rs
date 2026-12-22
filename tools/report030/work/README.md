@@ -1,0 +1,5 @@
+# Merge work at 10% demand
+
+Run python3 tools/report030/work/run.py from a committed checkout. It builds a git archive of HEAD in a temporary directory, saves a clean executable with a physical identity control at the leaf and merge nodes, then adds diagnostic probes. The control changes only the run cutoff policy. Check each result against a full sort before the clean rotation.
+
+Each check row has 128 records after setup. Fields give edited slot, merge calls (one lazy chunk or one map join), items emitted into new merge runs, items copied at publication, input slots in reevaluated leaves, run cutoff tests, equal cutoffs, Adapton value comparisons including thunk arguments, and allocation bytes requested from the global allocator (full new capacity on realloc). Exclude the oracle, logging and preparation. Logical output items exclude sort scratch and vector growth. Count equality decisions, not element comparisons. Adapton can also skip a dynamic comparison via pointer reuse. The probes do not count hash-table comparisons or comparisons inside the sorting algorithm.
