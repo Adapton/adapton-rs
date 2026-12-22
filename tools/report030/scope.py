@@ -1,6 +1,6 @@
 """Run in tools/report030 with the locked comparison dependencies."""
 import itertools,subprocess,json
-subprocess.run(['cargo','build','--release','--bin','scope'],check=True)
+subprocess.run(['cargo','build','--release','--locked','--bin','scope'],check=True)
 clients=['fresh','bespoke','general','peer','incremental']
 for n,w in itertools.product([10000,50000],[1,8]):
     def run(mode,seed,c):
