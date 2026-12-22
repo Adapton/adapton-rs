@@ -107,12 +107,13 @@ def build(t):
 def clients(exe):
     return {c:(exe,c) for c in ['adapton','incremental','physical']}
 
-with tempfile.TemporaryDirectory() as tmp:
-    t=Path(tmp)
-    copy_tree(t)
-    d=t/'tools/report030/src/bin/demand/main.rs'
-    alternative(d)
-    build(t).rename(t/'clean')
-    probe(t,d)
-    trials(clients(build(t)),'check')
-    trials(clients(t/'clean'),'time')
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        t=Path(tmp)
+        copy_tree(t)
+        d=t/'tools/report030/src/bin/demand/main.rs'
+        alternative(d)
+        build(t).rename(t/'clean')
+        probe(t,d)
+        trials(clients(build(t)),'check')
+        trials(clients(t/'clean'),'time')
