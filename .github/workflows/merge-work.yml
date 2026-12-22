@@ -1,0 +1,22 @@
+name: Count merge work
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/report030/work/**', '.github/workflows/merge-work.yml']
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          rustc -V
+          lscpu
+          ulimit -s 262144
+          python3 tools/report030/work/run.py | tee replay.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-rs
+          path: replay.log
