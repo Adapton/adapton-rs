@@ -1,4 +1,10 @@
-# Report 030 · Rust
+# Report 030 · Polished scope checking
+
+From this directory run `python3 scope.py` to check all 129 answers before timing, then rotate Fresh, General, Bespoke and Salsa over four rounds per seed. The script prints cumulative nanoseconds. Run a single check with `cargo run --locked --release --bin scope -- 8 50000 9 12345 general check`. The arguments are spelling count, slots, level threshold, seed, client (fresh, general, bespoke, peer) and mode (check or time).
+
+[scope.rs](src/bin/scope.rs) carries forward the scope client, K9 partition, generators, edits and oracle from Report 027, trial.rs at adapton-reports 4316da29. Each removal and each restoration demands the complete result. The scanner accepts Rc or Arc so Salsa can share immutable chunks without copying on each edit. Its queries separate the outgoing environment from the answer and combine all answers into one observed tree. The check pass traverses the actual returned tree. Inputs and edit indices precede the timer. Setup and each edit plus demand are timed. The historical graph driver below remains available for reproduction.
+
+## Earlier plan experiment
 
 Run `cargo build --release --locked` here with Rust 1.95.0. Pass
 `adapton`, `salsa` or `fresh`, a [Report 030](https://github.com/Adapton/adapton-reports/tree/main/reports/030/study) plan file, and `check` or `time`
