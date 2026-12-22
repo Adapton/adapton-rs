@@ -185,10 +185,10 @@ impl Work {
             inputs[j].clone()
         };
         match client {
-            "fresh"=>self.run(||(self.packed.clone(),vec![]),|(a,out),e|{
+            "fresh"=>{let initial=self.packed.clone(); self.run(||(initial,vec![]),|(a,out),e|{
                 if let Some((p,x))=e{a[p]=x*n+p as u64;}
                 *out=black_box(prefix(a,&self.cuts,rank));
-            },|(_,out)|out.clone()),
+            },|(_,out)|out.clone())},
             "adapton"=>self.run(||{
                 let (starts,owner,lo,hi)=self.layout();
                 let leaves:Vec<_>=starts.iter().enumerate().map(|(j,&a)|{
@@ -228,11 +228,12 @@ impl Work {
                 use incremental::{Incr,IncrState};
                 let (starts,owner,inputs,tree,lo,hi)=self.peers();
                 let state=IncrState::new_with_height(1024);
-                let vars:Vec<_>=inputs.iter().map(|x|state.var(x.clone())).collect();
-                let build=|limit:u64|{
+                let vars=Rc::new(inputs.iter().map(|x|state.var(x.clone())).collect::<Vec<_>>());
+                let handles=vars.clone();
+                let build=move |limit:u64|{
                     let mut nodes:Vec<Incr<Run>>=Vec::new();
                     for &(l,r) in &tree{
-                        let node=if l==r {vars[l].map(move |a|project(a,limit))}
+                        let node=if l==r {handles[l].map(move |a|project(a,limit))}
                             else{nodes[l].map2(&nodes[r],merge)};
                         nodes.push(node)
                     }
@@ -242,7 +243,8 @@ impl Work {
                 let cuts=self.cuts.clone();
                 let answer=primary.map(move |a|if a.len()>=rank{Some(take(a,&cuts,rank))}else{None});
                 let observer=answer.observe();
-                let backup=build(hi);
+                let mut fallback=None;
+                let backup=move ||fallback.get_or_insert_with(||build(hi)).clone();
                 (state,vars,starts,owner,inputs,observer,backup,None)
             },|(state,vars,starts,owner,inputs,obs,backup,out),e|{
                 if let Some((p,x))=e{
@@ -251,7 +253,7 @@ impl Work {
                 }
                 state.stabilise();
                 *out=Some(obs.value().unwrap_or_else(||{
-                    let alt=backup.observe();state.stabilise();take(&alt.value(),&self.cuts,rank)
+                    let alt=backup().observe();state.stabilise();take(&alt.value(),&self.cuts,rank)
                 }));
             },|s|s.7.as_ref().unwrap().as_ref().clone()),
             _=>panic!("unknown client")
