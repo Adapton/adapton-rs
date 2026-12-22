@@ -1,0 +1,9 @@
+# Demanding a sorted prefix
+
+From tools/report030 run `cargo build --locked --release --bin demand` and `python3 demand.py`. One trace is `target/release/demand 12345 first adapton check`. Select first or 10, then fresh, adapton, incremental or salsa, and check or time.
+
+These are the two Rust policies rated Polished by Report 022. The executable code derives from [Report 027](https://github.com/Adapton/adapton-reports/tree/856864d8ceb5868537f889a07f5c2c2829301709/reports/027/ports) trial.rs, compact.py, defer.py, guard.rs, rank.rs, sizes.rs, limited.rs, share.py and plain.rs. No report checkout is needed. We expose the existing merge helper for this standalone crate. Counter probes are omitted.
+
+The generator and initial symbol names precede the clock. All clients receive the original boundary keys for decoding whole chunks. Fresh selects the rank, retains through the next cut and sorts the retained packed keys. The incremental clients build their balanced input tree, cutoff and slot index on the clock. Each of 128 distinct replacement positions edits one leaf. One request returns the first chunk (K10) or the complete chunk containing rank 10000 (K9). Sorting breaks ties by original position. Adapton keeps its named streaming output. The two peers use the same balanced splits and bounds with packed immutable runs and materialize the selected prefix at the root. Incremental watches a tree of maps, Salsa tracks a query per subtree. A backup bound handles a short run. Neither peer relies on the answer oracle.
+
+Check mode compares every prefix with a full stable order and independently finds its exact length. Timed runs record cumulative elapsed nanoseconds from construction in a new process per trace. Rotate four clients for each of seven seeds. No per-step answer walk enters timing.
