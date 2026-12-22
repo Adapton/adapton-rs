@@ -15,6 +15,8 @@ jobs:
         run: |
           rustc -V
           lscpu
+          cargo build --release --bin scope || { git diff Cargo.lock; exit 1; }
+          git diff Cargo.lock
           python3 scope.py | tee scope.log
       - uses: actions/upload-artifact@v4
         with:
