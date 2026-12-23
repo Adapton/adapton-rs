@@ -10,7 +10,15 @@ def run(*args, **kw):
 
 def copy_tree(tmp):
     with tempfile.TemporaryFile() as archive:
+        # Report 031 measures the original tuple and copied-leaf driver.
+        # Keep testing the current library with that exact client.
         run('git', 'archive', 'HEAD', stdout=archive)
+        archive.seek(0)
+        run('tar', '-x', '-C', tmp, stdin=archive)
+        archive.seek(0)
+        archive.truncate()
+        run('git','archive','204f900e785ae47cde45350bfd048dcf6c3b0571',
+            'tools/report030/src/bin/demand', stdout=archive)
         archive.seek(0)
         run('tar', '-x', '-C', tmp, stdin=archive)
 

@@ -1,5 +1,5 @@
 # Merge work at 10% demand
-For the isolated pre-integration experiment check out 204f900e785ae47cde45350bfd048dcf6c3b0571 before running the archived transformations.
+Use a full git checkout. The harness restores the Report 031 demand client from 204f900e785ae47cde45350bfd048dcf6c3b0571 in the temporary tree before applying these transformations. The library comes from HEAD. Use paired.py for the integrated client.
 
 
 Run python3 tools/report030/work/run.py from a committed checkout. It builds a git archive of HEAD in a temporary directory, saves a clean executable with a physical identity control at the leaf and merge nodes, then adds diagnostic probes. The control changes only the run cutoff policy. Check each result against a full sort before the clean rotation.
