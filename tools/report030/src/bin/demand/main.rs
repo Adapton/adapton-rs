@@ -24,7 +24,10 @@ fn schedule(n: usize, seed: u32) -> Vec<usize> {
     }
     ids
 }
-type Key = (u64, usize, bool);
+// Leave prepared input, cut selection and peer adapters unchanged.
+type RawKey = (u64, usize, bool);
+mod packed;
+use packed::Key;
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct Patch(usize, u64, Option<Rc<Patch>>);
 type Leaf = (Rc<Vec<u64>>, Option<Rc<Patch>>);
@@ -170,7 +173,7 @@ fn shape(names:&[Symbol],starts:&[usize],base:usize,out:&mut Vec<(usize,usize)>)
     out.push(pair);out.len()-1
 }
 struct Work {
-    names:Vec<Symbol>, raw:Vec<Key>, packed:Vec<u64>, cuts:Run,
+    names:Vec<Symbol>, raw:Vec<RawKey>, packed:Vec<u64>, cuts:Run,
     edits:Vec<(usize,u64)>, rank:usize,k:u64,check:bool,
 }
 impl Work {
@@ -193,7 +196,7 @@ impl Work {
         }
         println!("{times:?}");
     }
-    fn layout(&self)->(Vec<usize>,Vec<u32>,Key,Key){
+    fn layout(&self)->(Vec<usize>,Vec<u32>,RawKey,RawKey){
         let mut starts=vec![0];let mut owner=vec![0u32;self.raw.len()];
         let mut lo=(u64::MAX,usize::MAX,false);let mut hi=lo;
         let pivot=if self.rank==1{0}else{*self.packed.clone().select_nth_unstable(self.rank-1).1};
@@ -216,7 +219,7 @@ impl Work {
             let b=starts.get(j+1).copied().unwrap_or(self.raw.len());
             (Arc::new(self.packed[a..b].to_vec()),None)
         }).collect();
-        let pack=|x:Key|if x.0==u64::MAX{u64::MAX}else{x.0*self.raw.len() as u64+x.1 as u64};
+        let pack=|x:RawKey|if x.0==u64::MAX{u64::MAX}else{x.0*self.raw.len() as u64+x.1 as u64};
         (starts,owner,inputs,tree,pack(lo),pack(hi))
     }
     fn measure(&self,client:&str){
@@ -242,7 +245,7 @@ impl Work {
                 }).collect();
                 let tree=input_tree(&leaves,true);
                 ls::make_nil::<Key>();
-                let root=if rank==1 {thunk(label("sorted"),first::sorted,(tree,(lo,hi)))}
+                let root=if rank==1 {thunk(label("sorted"),first::sorted,(tree,(Key::cut(lo),Key::cut(hi))))}
                     else{thunk(label("sorted"),rank::sorted,(tree,self.k,rank,(lo.0,lo.1)))};
                 (starts,owner,leaves,root)
             },|(starts,owner,leaves,root),e|{
@@ -253,7 +256,7 @@ impl Work {
                     put(c,Element{symbol,element:(base,Some(Rc::new(Patch(p-starts[j],x,prev))))});
                 }
                 black_box(force(root));
-            },|(_,_,_,root)|ls::peek_out_vals(&peek_thunk(root).unwrap()).iter().map(|x|x.0*n+x.1 as u64).collect()),
+            },|(_,_,_,root)|ls::peek_out_vals(&peek_thunk(root).unwrap()).iter().map(|x|x.key()*n+x.slot() as u64).collect()),
             "salsa"=>self.run(||{
                 let (starts,owner,inputs,tree,lo,hi)=self.peers();
                 let db=Db::default();
@@ -309,7 +312,7 @@ fn main(){
     let n=100000usize;
     let (k,rank)=match args[2].as_str(){"first"=>(10,1),"10"=>(9,n/10),_=>panic!()};
     let names:Vec<_>=(1..=n).map(sym).collect();
-    let raw:Vec<Key>=random::generate_random_input(seed,n as u32).into_iter().map(|(i,x)|(x,i as usize-1,false)).collect();
+    let raw:Vec<RawKey>=random::generate_random_input(seed,n as u32).into_iter().map(|(i,x)|(x,i as usize-1,false)).collect();
     let packed:Vec<_>=raw.iter().map(|x|x.0*n as u64+x.1 as u64).collect();
     let cuts=Arc::new((0..n).filter(|&i|names[i].whole_level()>=k).map(|i|packed[i]).collect());
     let edits=schedule(n,seed).into_iter().zip(random::FastRandIter::new(Some(128),seed+107))

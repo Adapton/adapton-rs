@@ -1,4 +1,6 @@
 # Compact sorted entries and input symbol reuse
+Use a full git checkout. The harness restores the Report 031 demand client from 204f900e785ae47cde45350bfd048dcf6c3b0571 in the temporary tree before applying these transformations. The library comes from HEAD. Use paired.py for the integrated client.
+
 
 Run python3 tools/report030/compact/experiment.py from a committed checkout. The script runs the Report 031 10% demand on disposable archives. The ordinary reservation and shrink policy stays fixed. Compact stores the key in the high 32 bits, the original position in the next 31 and the sticky separator flag in the low bit. Reject out-of-range values. Keep the full Symbol next to that word. Reuse shares the existing input symbol table in this one-session process. Moved separators still derive the original call names. Both enables the two changes together. These are benchmark specializations, not generic library replacements.
 

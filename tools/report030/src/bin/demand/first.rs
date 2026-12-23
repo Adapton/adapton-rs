@@ -5,8 +5,8 @@ type Run = Rc<Vec<Key>>;
 fn filter_leaf((b,limit,base): &(Leaf,Key,usize)) -> Run {
     let mut v = Vec::new();
     visit_values(b, |j,key| {
-        if key <= limit.0 {
-            let item = (key,base+j,false);
+        if key <= limit.key() {
+            let item = Key::pack(key,base+j,false);
             if item < *limit { v.push(item); }
         }
     });
@@ -39,7 +39,7 @@ pub(super) fn sorted((tree,cuts):&(Tree<Leaf>,Cuts))->Option<Tree<OutChunk<Key>>
     let a=if a.is_empty(){
         within_space(&label("fallback"),||first_reduce(tree,*cuts))
     }else{a};
-    let chunk=Rc::new(a.iter().map(|&x|(x,sym(x.1+1))).collect());
-    let symbol=sym(a.first().unwrap_or(&cuts.0).1+1);
+    let chunk=Rc::new(a.iter().map(|&x|(x,sym(x.slot()+1))).collect());
+    let symbol=sym(a.first().unwrap_or(&cuts.0).slot()+1);
     Some(cell(symbol.tag("oelement"),Element{symbol,element:chunk}))
 }
