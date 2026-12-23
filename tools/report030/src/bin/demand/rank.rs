@@ -77,25 +77,16 @@ pub fn limited_prefix(c:&ChunkList<RankKey>,rank:usize,limit:u64)->Option<Publis
 type Limit=(u64,usize);
 fn filtered((s,b,k,stop):&(Symbol,Leaf,u64,Limit))->ChunkList<Key>{
     let start=match s.kind(){Kind::Nat(i)=>*i as usize-1,_=>unreachable!()};
-    let mut changed;
-    let values=if b.1.is_none(){&*b.0}else{
-        changed=(*b.0).clone();
-        let mut patches=vec![];
-        let mut it=b.1.as_ref();
-        while let Some(p)=it{patches.push((p.0,p.1));it=p.2.as_ref();}
-        for (i,x) in patches.into_iter().rev(){changed[i]=x}
-        &changed
-    };
-    let moved=s.whole_level()>=*k && values[0]!=b.0[0];
-    let mut v=Vec::new();
-    for (j,&x) in values.iter().enumerate(){
-        let slot=start+j;
-        if (x,slot)>=*stop {continue}
-        let name=if moved && j==0{
-            (1..).map(|i| s.call(&sym(i))).find(|u|u.whole_level()<*k).unwrap()
-        }else{sym(slot+1)};
-        v.push(((x,slot,false),name));
-    }
+    let mut moved = false;
+    let mut v = Vec::new();
+    visit_values(b, |j,x| {
+        if j == 0 { moved = s.whole_level() >= *k && x != b.0[0]; }
+        if (x, start+j) >= *stop { return; }
+        let name = if moved && j == 0 {
+            (1..).map(|i| s.call(&sym(i))).find(|u| u.whole_level() < *k).unwrap()
+        } else { sym(start+j+1) };
+        v.push(((x,start+j,false),name));
+    });
     if moved && (b.0[0],start)<*stop {v.push(((b.0[0],start,true),s.clone()));}
     if v.is_empty(){return None}
     v.sort_unstable_by_key(|x|x.0);

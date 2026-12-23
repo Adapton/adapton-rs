@@ -28,6 +28,49 @@ type Key = (u64, usize, bool);
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct Patch(usize, u64, Option<Rc<Patch>>);
 type Leaf = (Rc<Vec<u64>>, Option<Rc<Patch>>);
+// Newest patch wins. Walk the original leaf without cloning its values.
+fn visit_values(b: &Leaf, mut emit: impl FnMut(usize, u64)) {
+    let Some(head) = b.1.as_deref() else {
+        for (i, &v) in b.0.iter().enumerate() { emit(i, v); }
+        return;
+    };
+    if head.2.is_none() {
+        for (j, &x) in b.0[..head.0].iter().enumerate() { emit(j, x); }
+        emit(head.0, head.1);
+        let next = head.0 + 1;
+        for (j, &x) in b.0[next..].iter().enumerate() { emit(next + j, x); }
+        return;
+    }
+    let mut edits = vec![];
+    let mut p = Some(head);
+    while let Some(e) = p {
+        edits.push((e.0, e.1));
+        p = e.2.as_deref();
+    }
+    edits.sort_by_key(|e| e.0);
+    edits.dedup_by_key(|e| e.0);
+    let mut start = 0;
+    for (i, v) in edits {
+        for (j, &x) in b.0[start..i].iter().enumerate() { emit(start + j, x); }
+        emit(i, v);
+        start = i + 1;
+    }
+    for (j, &x) in b.0[start..].iter().enumerate() { emit(start + j, x); }
+}
+
+#[test]
+fn newest_wins_without_changing_base() {
+    let base = Rc::new(vec![8, 2, 5, 9]);
+    let mut leaf = (base.clone(), None);
+    for (i, x) in [(0, 4), (3, 7), (0, 3)] {
+        leaf.1 = Some(Rc::new(Patch(i, x, leaf.1.take())));
+    }
+    let mut a = Vec::new();
+    visit_values(&leaf, |i, x| { assert_eq!(i, a.len()); a.push(x); });
+    assert_eq!(a, [3, 2, 5, 7]);
+    assert_eq!(*base, [8, 2, 5, 9]);
+}
+
 fn input_tree<X: Data>(xs: &[(Symbol, Tree<X>)], balance: bool) -> Tree<X> {
     let n = xs.len();
     if n == 1 {
