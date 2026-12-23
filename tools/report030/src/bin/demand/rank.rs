@@ -2,20 +2,20 @@ use super::*;
 use lt::LevelTree;
 fn level_lte(level:u64,parent:Option<u64>)->bool {parent.is_none_or(|p|level<=p)}
 fn out_leaf(s:&Symbol,a:&OutChunk<Key>)->Tree<OutChunk<Key>> {
-    let intact=a.iter().all(|((_,i,mark),sym)|!mark && matches!(sym.kind(),Kind::Nat(n) if *n==(*i+1)as u64));
+    let intact=a.iter().all(|(x,sym)|!x.marker() && matches!(sym.kind(),Kind::Nat(n) if *n==(x.slot()+1)as u64));
     let element=if intact {a.clone()} else {
         let mut v=Vec::with_capacity(a.len());
         for &(x,ref name) in a.iter() {
-            if !x.2 { v.push((x,if matches!(name.kind(),Kind::Nat(_)){name.clone()}else{sym(x.1+1)})); }
+            if !x.marker() { v.push((x,if matches!(name.kind(),Kind::Nat(_)){name.clone()}else{sym(x.slot()+1)})); }
         }
         Rc::new(v)
     };
     cell(s.tag("oelement"),Element{symbol:s.clone(),element})
 }
-type RankKey = (u64, usize, bool);
+type RankKey = Key;
 type Published = Tree<OutChunk<RankKey>>;
 type Step = (Published,ChunkList<RankKey>,usize);
-fn live(a:&OutChunk<RankKey>)->usize { a.len()-usize::from(a[0].0.2) }
+fn live(a:&OutChunk<RankKey>)->usize { a.len()-usize::from(a[0].0.marker()) }
 #[derive(Clone,Debug,Eq,PartialEq,Hash)]
 struct SizedTree {
     out: Published, count: usize,
@@ -85,9 +85,9 @@ fn filtered((s,b,k,stop):&(Symbol,Leaf,u64,Limit))->ChunkList<Key>{
         let name = if moved && j == 0 {
             (1..).map(|i| s.call(&sym(i))).find(|u| u.whole_level() < *k).unwrap()
         } else { sym(start+j+1) };
-        v.push(((x,start+j,false),name));
+        v.push((Key::pack(x,start+j,false),name));
     });
-    if moved && (b.0[0],start)<*stop {v.push(((b.0[0],start,true),s.clone()));}
+    if moved && (b.0[0],start)<*stop {v.push((Key::pack(b.0[0],start,true),s.clone()));}
     if v.is_empty(){return None}
     v.sort_unstable_by_key(|x|x.0);
     Some(ChunkCell{chunk:Rc::new(v),name:s.clone(),next:thunk_at(label("(nilChunks)"))})

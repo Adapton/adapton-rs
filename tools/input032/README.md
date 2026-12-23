@@ -1,4 +1,6 @@
 # Edited input chunks · Report 032
+For the isolated input-span experiment use 5e7c1149e5ae2f1256f03c27660cac117469965f. Later builds also pack sorted entries.
+
 
 First-chunk and 10% mergeSort read the original Rc vector in order. Apply the newest write at each changed offset. A single edit needs no temporary vector. Multiple edits use stable sorting and deduplication of only the patches. Filtering, tie identity, sticky separators and the fallback demand remain unchanged. The repeated-write test also checks that the base is unchanged.
 
