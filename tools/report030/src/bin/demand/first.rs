@@ -3,22 +3,13 @@ use super::*;
 type Cuts = (Key, Key);
 type Run = Rc<Vec<Key>>;
 fn filter_leaf((b,limit,base): &(Leaf,Key,usize)) -> Run {
-    let mut changed;
-    let a = if b.1.is_none() { &*b.0 } else {
-        changed = (*b.0).clone();
-        let mut edits = vec![];
-        let mut p = b.1.as_ref();
-        while let Some(e) = p { edits.push((e.0,e.1)); p=e.2.as_ref(); }
-        for (i,x) in edits.into_iter().rev() { changed[i]=x; }
-        &changed
-    };
     let mut v = Vec::new();
-    for (j,&key) in a.iter().enumerate(){
-        if key<=limit.0 {
-            let item=(key,base+j,false);
-            if item<*limit {v.push(item)}
+    visit_values(b, |j,key| {
+        if key <= limit.0 {
+            let item = (key,base+j,false);
+            if item < *limit { v.push(item); }
         }
-    }
+    });
     v.sort_unstable();
     Rc::new(v)
 }
