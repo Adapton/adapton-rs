@@ -25,6 +25,7 @@ jobs:
         env:
           RUST_MIN_STACK: "268435456"
           ADAPTON_HISTORY: "1"
+      - run: cargo test --test signed_sparse -- --nocapture
       - run: cargo test --doc
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo doc --no-deps

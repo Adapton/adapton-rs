@@ -1,0 +1,22 @@
+name: Polished Rust scope
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/report030/**', '.github/workflows/scope.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: tools/report030
+        shell: bash
+        run: |
+          rustc -V
+          lscpu
+          python3 scope.py | tee scope.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-scope
+          path: tools/report030/scope.log

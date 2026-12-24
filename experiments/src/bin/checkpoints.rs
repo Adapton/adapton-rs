@@ -38,6 +38,7 @@ fn compute(op: &Vec<String>) -> Items {
         "range" => demand(arg(1)).into_iter().filter(|x| (number(2)..number(3)).contains(x)).collect(),
         "join" => join(arg(1), arg(2)),
         "end" => vec![number(1)],
+        "choose" => demand(if read("present") == [1] { arg(1) } else { arg(2) }),
         "gate" => if read("present") == [1] { join(arg(2), arg(3)) } else { vec![number(1)] },
         "publish" => {
             let xs = demand(arg(1));
