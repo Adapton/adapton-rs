@@ -1,5 +1,7 @@
 # adapton-rs
 
+[Run the type checker and explore the experiment drivers](EXAMPLES.md)
+
 Adapton is a Rust library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
 
 **[Watch one edit](https://adapton.github.io/adapton-reports/023/#quickhull-movie)** · **[Explore crossover data](https://adapton.github.io/adapton-reports/012/#cumulative)** · **[Rust crossover study](https://adapton.github.io/adapton-reports/027/#first)** · **[All reports](https://adapton.github.io/adapton-reports/)**

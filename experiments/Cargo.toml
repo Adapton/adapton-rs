@@ -1,0 +1,23 @@
+[package]
+name = "consensus-rust"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+adapton-rs = { path = ".." }
+serde_json = "1"
+
+[[bin]]
+name = "consensus"
+path = "src/main.rs"
+
+# the type-checking experiment (typecheck.ml's port): a hash trie, a loop and projected gets
+[[bin]]
+name = "typecheck"
+path = "src/bin/typecheck.rs"
+
+# the list-tree experiments (listtree.ml's port): a list as a chunked level tree and back, edits on either side
+[[bin]]
+name = "listtree"
+path = "src/bin/listtree.rs"
