@@ -1,0 +1,16 @@
+name: Check release package
+on:
+  pull_request:
+    paths: ['Cargo.toml', '.github/workflows/publish.yml', '.github/workflows/check-package.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo publish --locked --dry-run
+      - run: cargo build --release --locked --manifest-path tools/standing36/Cargo.toml
+      - run: cargo search adapton-rs --limit 1
