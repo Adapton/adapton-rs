@@ -2,12 +2,11 @@ name: Standing versus Incremental
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['tools/standing36/**','src/standing/**','.github/workflows/standing36.yml']
+    paths: ['tools/standing36/**','src/standing/**','src/standing.rs','.github/workflows/standing36.yml']
 permissions:
   contents: read
 jobs:
   inputs:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,13 +33,36 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - run: rustfmt --edition 2021 src/standing/region.rs tools/standing36/src/main.rs
       - run: cargo build --locked --release --manifest-path tools/standing36/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: driver
           path: |
-            src/standing/region.rs
-            tools/standing36/src/main.rs
             tools/standing36/target/release/standing36
             tools/standing36/Cargo.lock
+  compare:
+    needs: [rust, inputs]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: driver
+          path: driver
+      - run: |
+          chmod +x driver/target/release/standing36
+          lscpu
+          python3 tools/standing36/bench.py driver/target/release/standing36 inputs | tee results.txt
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measurements
+          path: |
+            results.txt
+            sessions.jsonl.gz
