@@ -156,6 +156,13 @@ impl<X: Data, S: Data> Loop<X, S> {
         lp
     }
 
+    /// The stable traversal root, absent for an empty loop. Observing this
+    /// thunk maintains the step destinations across replacements without
+    /// reading the last destination or materializing any client output.
+    pub fn root(&self) -> Option<&Thunk<()>> {
+        self.root.as_ref()
+    }
+
     /// Bring the loop up to date (the first time, run every step in order; after a change, repair the paths the change
     /// marked) and return the last value.
     pub fn run(&self) -> S {
