@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.4.0
+
+- Support [Adapton v9](https://github.com/Adapton/adapton-consensus/tree/main/standard) Standing Demand. A group can observe ordinary roots, stabilize them after an edit, read current values and release registrations.
+- Add experimental fixed regions for pure maps over owned inputs. A named clock connects the output to ordinary thunks. Maps must declare all dependencies and the clock name must be reserved for the region.
+- Compare fixed regions with Rust Incremental in the [Report 036 driver](https://github.com/Adapton/adapton-rs/tree/main/tools/standing36).
+
 ## 0.3.1
 
 Expose the existing chunk merge helper for external level-tree clients. It remains an undocumented implementation detail. Add regression coverage for signed sparse inputs. The packed sorting client is available separately in `tools/report030` in the repository.

@@ -1,4 +1,4 @@
-name: Publish adapton-rs 0.3.1
+name: Publish adapton-rs 0.4.0
 on:
   workflow_dispatch:
   push:
@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          grep -Fx 'version = "0.3.1"' Cargo.toml
+          grep -Fx 'version = "0.4.0"' Cargo.toml
           cargo test --locked
           cargo publish --locked --dry-run
       - name: Authenticate with crates.io

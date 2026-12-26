@@ -23,7 +23,7 @@ The animations illustrate dependencies in recorded examples. Use the timing plot
 
 ## Try two edits
 
-Add the library to a Cargo project with `cargo add adapton-rs`. The v8 APIs below require version 0.3.0 or later. Put this example in `src/main.rs` and run `cargo run`.
+Add the library to a Cargo project with `cargo add adapton-rs`. Version 0.4.0 adds [v9 Standing Demand](https://docs.rs/adapton-rs/0.4.0/adapton_rs/standing/) for observing ordinary roots. The experimental [fixed regions](https://docs.rs/adapton-rs/0.4.0/adapton_rs/standing/region/) require pure maps with fixed dependencies. The v8 APIs below require version 0.3.0 or later. Put this example in `src/main.rs` and run `cargo run`.
 
 ```rust
 use adapton_rs::*;
