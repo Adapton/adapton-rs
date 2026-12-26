@@ -1,0 +1,42 @@
+name: Standing versus Incremental
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/standing36/**','src/standing/**','.github/workflows/standing36.yml']
+permissions:
+  contents: read
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-ml
+          ref: 573f9b449a911494a4cc68fc8f18abf9b9ac596d
+          path: ml
+          persist-credentials: false
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4.1"
+      - run: opam exec -- python3 tools/standing36/export.py ml inputs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs
+          path: inputs/*.txt
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --manifest-path tools/standing36/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: driver
+          path: |
+            tools/standing36/target/release/standing36
+            tools/standing36/Cargo.lock

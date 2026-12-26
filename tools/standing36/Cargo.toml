@@ -1,0 +1,9 @@
+[package]
+name = "standing36"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+adapton-rs = { path = "../.." }
+incremental = "=0.2.8"
