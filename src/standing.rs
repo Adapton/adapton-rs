@@ -5,6 +5,8 @@
 //! group destruction, even if the caller drops its handle. Discard the session
 //! after an engine panic. No rollback or retry is provided.
 
+pub mod region;
+
 use crate::{force, with, Data, Thunk};
 use std::rc::Rc;
 
