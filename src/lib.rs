@@ -103,6 +103,7 @@ pub mod list_tree;
 pub mod loops;
 pub mod proj;
 pub mod random;
+pub mod standing;
 
 /// What the graph can hold: a cell's value, a thunk's result, a thunk's arguments. Implemented for every type with
 /// these traits. `Eq` decides whether a value changed; `Hash` and `Debug` serve keys and introspection.
@@ -498,6 +499,7 @@ type SlotIndex = std::collections::HashMap<Symbol, SlotId, std::hash::BuildHashe
 /// The engine's state. [`scratch`] copies it, and puts the copy back after.
 #[derive(Clone)]
 struct Engine {
+    session: Rc<()>,
     slots: Vec<Slot>,
     /// (history) each slot's history-only fields, by its index
     shist: Vec<SlotHist>,
@@ -531,6 +533,7 @@ struct Engine {
 impl Default for Engine {
     fn default() -> Engine {
         Engine {
+            session: Rc::new(()),
             slots: vec![],
             shist: vec![],
             index: SlotIndex::default(),
@@ -1293,7 +1296,11 @@ pub fn poke<T: Data>(c: &Cell<T>, value: T) {
 /// graph: slots and edges refer to one another by index, so the copy needs no pointer fixed), and the original is
 /// put back after, as adapton-ml's `scratch` does; the history's vectors are persistent.
 pub fn scratch<R>(f: impl FnOnce() -> R) -> R {
-    let saved = with(|e| e.clone());
+    let saved = with(|e| {
+        let saved = e.clone();
+        e.session = Rc::new(());
+        saved
+    });
     let r = f();
     with(|e| *e = saved);
     r
