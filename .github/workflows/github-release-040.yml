@@ -1,0 +1,31 @@
+name: Publish GitHub release v0.4.0
+on:
+  push:
+    branches: [release/github-v0.4.0]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Adapton/adapton-rs
+    steps:
+      - name: Publish the commit already on crates.io
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Adapton/adapton-rs/pulls/28 --jq .merge_commit_sha)" = 1c43dc5972f0093a8bab2d0fc48361b9ccf84471
+          cat > notes.md <<'EOF'
+          ## Standing Demand in Adapton v9
+
+          Register ordinary roots with a group, stabilize them after a batch of edits, read current values and release individual registrations. Other clients can still force the same roots directly.
+
+          This release also adds experimental fixed regions for pure maps over owned inputs. Declare all dependencies and reserve the region’s clock name for its lifetime.
+
+          Install with `cargo add adapton-rs@0.4.0`.
+
+          [Crate](https://crates.io/crates/adapton-rs/0.4.0) · [Examples](https://github.com/Adapton/adapton-rs/blob/v0.4.0/README.md) · [v9 contract](https://github.com/Adapton/adapton-consensus/blob/main/standard/standing-v9.md) · [Report 036 driver](https://github.com/Adapton/adapton-rs/tree/v0.4.0/tools/standing36)
+          EOF
+          gh release create v0.4.0 --target 1c43dc5972f0093a8bab2d0fc48361b9ccf84471 --title 'Adapton for Rust 0.4.0' --notes-file notes.md
+          gh release view v0.4.0 --json isDraft,isPrerelease,tagName,url,targetCommitish
+          test "$(gh api repos/Adapton/adapton-rs/commits/v0.4.0 --jq .sha)" = 1c43dc5972f0093a8bab2d0fc48361b9ccf84471
