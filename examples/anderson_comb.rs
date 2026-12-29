@@ -41,6 +41,7 @@ fn main() {
     let mut next = || tokens.next().unwrap();
     let n = next();
     assert!(n.is_power_of_two() && (width == 0 || (width.is_power_of_two() && width <= n)));
+    let chunk_width = std::num::NonZeroUsize::new(width);
     let mut vertices = vec![(1, 1); n];
     let trace: Vec<Vec<_>> = (0..next())
         .map(|_| (0..next()).map(|_| (next(), next() as i64)).collect())
@@ -53,9 +54,7 @@ fn main() {
         for &(i, v) in &batch {
             vertices[i].1 = v;
         }
-        let answer = if width == 0 {
-            scan(&vertices)
-        } else {
+        let answer = if let Some(divisor) = chunk_width {
             let (cells, root) = graph.get_or_insert_with(|| {
                 let cells: Vec<_> = vertices
                     .chunks_exact(width)
@@ -68,13 +67,15 @@ fn main() {
             // Inputs arrive sorted. Commit each touched chunk exactly once.
             let mut previous = None;
             for &(i, _) in &batch {
-                let j = i / width;
+                let j = i / divisor;
                 if previous != Some(j) {
                     put(&cells[j], vertices[j * width..(j + 1) * width].to_vec());
                     previous = Some(j);
                 }
             }
             force(root)
+        } else {
+            scan(&vertices)
         };
         samples.push((start.elapsed().as_nanos(), answer));
     }
