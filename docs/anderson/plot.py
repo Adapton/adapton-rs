@@ -1,14 +1,12 @@
-"""From docs/anderson, run python3 plot.py Rust (or OCaml)."""
+"""From docs/anderson, run python3 plot.py."""
 import csv
 import math
-import sys
 from statistics import median
 import gi
 
 gi.require_version("Rsvg", "2.0")
 from gi.repository import Rsvg
 
-language = sys.argv[1]
 runs = {}
 with open("samples.csv") as source:
     for case, n, pair, step, f, g, answer in list(csv.reader(source))[1:]:
@@ -102,8 +100,8 @@ def panel(case, left, speed):
 for speed in [False, True]:
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="600" font-family="DejaVu Sans">',
              '<rect width="100%" height="100%" fill="white"/>']
-    title = "How does repair scale?" if speed else "When does the graph pay for itself?"
-    label(42, 46, language + "   /   " + title, 30, weight=700)
+    title = "Speedup" if speed else "Cross-over"
+    label(42, 46, title, 30, weight=700)
     if speed:
         label(42, 82, "Fresh ÷ Adapton over 128 edits, excluding startup. Median and range of six paired runs. Both axes use log scales.", 18)
     else:

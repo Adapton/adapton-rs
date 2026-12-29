@@ -30,5 +30,5 @@ Base 6ff7c5761563c0a7dcc5cef6c73de8eb5482d5b4, rustc 1.91.1, Cargo release profi
 cargo build --release --locked --example anderson
 taskset -c 2 python3 docs/anderson/run.py target/release/examples/anderson
 cd docs/anderson
-python3 plot.py Rust
+python3 plot.py
 ```
