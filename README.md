@@ -23,7 +23,11 @@ The animations illustrate dependencies in recorded examples. Use the timing plot
 
 ## How far does a type change travel?
 
-In this [toy type checker](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views), changing an integer to a float creates three errors. A later definition shadows that name, and the visible types agree again. Fresh recursively checks the entire program. Adapton repairs the graph and returns the same error count and watched binding.
+In this [toy type checker](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views), changing an integer to a float creates three errors. A later definition shadows that name, and the visible types agree again. Both engines return the program’s error count, the final binding of `x` and the watched result.
+
+**Fresh** starts from an empty environment on every demand. It loops over the flat array of definitions, resolves `x`, `y` and `z` in a three-entry array and recursively checks each expression, including both branches of a conditional. It uses no chunk tree, hash trie or previous typing results. The shared executable selects Adapton timing mode before measurement. The timed Fresh path makes no Adapton calls.
+
+**Adapton** uses the same recursive checker and three-entry environment. It pays for a tree of chunks at edit zero. Each edit updates one slot, signals its chunk and forces the same root.
 
 ![Rust cumulative costs over the first 16 edits at 131,072 definitions](docs/binding-views/crossover.png)
 
