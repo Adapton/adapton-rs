@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from cases import comb
 
-SIZES = (4096, 16384, 65536, 262144)
+SIZES = (4096, 16384, 65536, 262144, 1048576)
 KINDS = ("clustered", "random", "scattered")
 
 

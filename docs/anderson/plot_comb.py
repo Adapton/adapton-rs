@@ -6,7 +6,7 @@ from itertools import accumulate
 from statistics import median
 from chart import ink, teal, orange, grid, parts, label, path, dot, save
 
-sizes = (4096, 16384, 65536, 262144)
+sizes = (4096, 16384, 65536, 262144, 1048576)
 colors = {"clustered":teal, "random":"#6350af", "scattered":orange}
 samples = defaultdict(list)
 startup = {}
@@ -93,7 +93,7 @@ def render(speed):
                 '<rect width="100%" height="100%" fill="white"/>']
     label(40,45,"Speedup at a fixed width" if speed else "Chunk size and cross-over",30,weight=700)
     subtitle = ("256 spine vertices per chunk. Median of three paired ratios over 32 batches. Startup excluded. Dashed line at parity."
-                if speed else "262,144 spine vertices. Total includes startup and 16 batches. Cross-over counts batches to a sustained lead through 32.")
+                if speed else "1,048,576 spine vertices. Total includes startup and 16 batches. Cross-over counts batches to a sustained lead through 32.")
     label(40,82,subtitle,18)
     for i,(kind,color) in enumerate(colors.items()):
         x = 40+205*i
@@ -111,8 +111,8 @@ def render(speed):
                 series = {kind:[summary[n,k,kind][0][256][3+row] for n in sizes] for kind in colors}
             else:
                 title = "Cumulative time (ms)" if row==0 else "Cross-over against direct scan"
-                xs = [2**i for i in range(19)]
-                series = {kind:[summary[262144,k,kind][0][w][2*row] for w in xs] for kind in colors}
+                xs = [2**i for i in range(sizes[-1].bit_length())]
+                series = {kind:[summary[sizes[-1],k,kind][0][w][2*row] for w in xs] for kind in colors}
             label(left,top-26,f"{title}   ·   k = {k}",19,weight=700)
             x = lambda w: left + width*math.log2(w/xs[0])/math.log2(xs[-1]/xs[0])
             if not speed and row==1:
@@ -134,7 +134,7 @@ def render(speed):
             if speed:
                 path([(left,y(1)),(left+width,y(1))],ink,extra='stroke-dasharray="6 4"')
             for w in xs:
-                if speed or math.log2(w)%3==0:
+                if speed or math.log2(w)%4==0:
                     label(x(w),bottom+24,f"{w:,}",14,"middle")
             label(left+width/2,bottom+54,"Spine vertices" if speed else "Spine vertices per chunk",16,"middle")
             for j,(kind,ys) in enumerate(series.items()):

@@ -46,8 +46,10 @@ if "--resume" not in sys.argv or not out.exists():
     out.write_text("case,n,gates,pair,step,fresh_ns,graph_ns,answer\n")
 with out.open() as f:
     done = {(r["case"], int(r["n"])) for r in csv.DictReader(f)}
-for n in (64, 256, 1024, 4096, 16384, 65536, 262144):
+for n in (64, 256, 1024, 4096, 16384, 65536, 262144, 1048576):
     for name in CASES:
+        if n == 1048576 and name not in ("Greedy tree", "Randomized tree", "List contraction", "BST filter"):
+            continue
         if (name,n) not in done:
             print(name, n, flush=True)
             measure(name,n,out)
