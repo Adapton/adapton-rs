@@ -223,7 +223,7 @@ def path(name, n):
     return c.replay(batches, oracle)
 
 
-def rays(name, n):
+def geometry(n):
     # Orthographic rays and one specular bounce. Geometry stays fixed.
     balls = [(-0.48,0,0,0.46), (0.47,0,0.1,0.46), (0,0.65,0.1,0.32)]
     def dot(x,y):
@@ -248,18 +248,27 @@ def rays(name, n):
         return found
 
     width = math.isqrt(n)
-    c = Circuit([17, 61, 111, 2, 3, 0])
-    op = c.op
-    pixels, hits = [], []
     for i in range(n):
         origin = ((i%width+0.5)*2/width-1, (i//width+0.5)*2/width-1, -2)
         first = hit(origin, (0,0,1))
         if not first:
+            yield None
             continue
         obj, p, normal = first
         reflected = [d-2*normal[2]*v for d,v in zip((0,0,1),normal)]
         second = hit(p, reflected, obj)
         other = second[0] if second else 5
+        yield obj, other
+
+
+def rays(name, n):
+    c = Circuit([17, 61, 111, 2, 3, 0])
+    op = c.op
+    pixels, hits = [], []
+    for hit in geometry(n):
+        if hit is None:
+            continue
+        obj,other = hit
         hits.append((obj,other))
         pixels.append(op(2, 3, op(0, op(2, obj, 4), other)))
     assert any(b != 5 for a,b in hits)
