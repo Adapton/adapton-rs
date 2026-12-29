@@ -5,7 +5,8 @@ from itertools import accumulate
 from statistics import median
 from chart import ink, teal, orange, grid, parts, label, path, dot, save
 
-sizes = [64, 256, 1024, 4096, 16384]
+sizes = [64, 256, 1024, 4096, 16384, 65536, 262144]
+crossover_size = 16384
 samples = {}
 names = []
 with open("suite/runs.csv") as source:
@@ -24,8 +25,9 @@ def runs(name, size):
 
 
 def stats(name):
+    assert all(len(f) == len(g) and len(f) >= 33 for n in sizes for f,g in runs(name,n))
     ratios = [[sum(f[1:33])/sum(g[1:33]) for f,g in runs(name,n)] for n in sizes]
-    curves = [list(map(median, zip(*(accumulate(r[j]) for r in runs(name, sizes[-1])))))
+    curves = [list(map(median, zip(*(accumulate(r[j]) for r in runs(name, crossover_size)))))
               for j in (0, 1)]
     last = len(curves[0])-1
     held = 1 + max((i for i in range(last+1) if curves[0][i] <= curves[1][i]), default=-1)
@@ -40,15 +42,15 @@ def panel(left, top, name, speed):
     if speed:
         low = min(-1, math.floor(math.log2(min(map(min,ratios)))))
         high = max(1, math.ceil(math.log2(max(map(max,ratios)))))
-        x = lambda i: left + width*i/4
+        x = lambda i: left + width*i/(len(sizes)-1)
         y = lambda v: bottom - height*(math.log2(v)-low)/(high-low)
-        label(left+width,top,f"{median(ratios[-1]):,.2f}×",19,"end",teal,700)
+        label(left+width,top,f"{median(ratios[-1]):,.3f}×",19,"end",teal,700)
         for e in (low,0,high):
             path([(left,y(2**e)),(left+width,y(2**e))],grid if e else ink,
                  extra='stroke-dasharray="5 4"' if e==0 else "")
             label(left-8,y(2**e)+5,f"{2**e:.3g}×",14,"end")
         for i,n in enumerate(sizes):
-            label(x(i),bottom+22,f"{n:,}",14,"middle")
+            label(x(i),bottom+22,f"{n:,}",13,"middle")
         points = lambda fn: [(x(i),y(fn(r))) for i,r in enumerate(ratios)]
         path(points(min)+points(max)[::-1],"none",fill="#bce5db")
         path(points(median),teal,3)
@@ -78,7 +80,7 @@ for speed in (False, True):
                 '<rect width="100%" height="100%" fill="white"/>']
     label(42,43,"Speedup" if speed else "Cross-over",30,weight=700)
     if speed:
-        label(42,80,"Fresh ÷ Adapton for the first 32 batches. Median and range of three pairs. Log scales. Horizontal axis shows input size.",17)
+        label(42,80,"Fresh ÷ Adapton over 32 batches. Median and range of three pairs. Both axes use log scales. Labels show speedup at 262,144.",17)
     else:
         label(42,80,"Fresh",18,color=orange,weight=700)
         label(115,80,"Adapton",18,color=teal,weight=700)
@@ -87,8 +89,23 @@ for speed in (False, True):
         panel(108+(i%2)*655,134+(i//2)*252,name,speed)
     save("suite/speedup" if speed else "suite/crossover")
 
-print("| Case | Speedup | Cross-over | Batches observed |")
-print("|---|---:|---:|---:|")
+print("# Speedup by input size")
+print()
+print("Each cell is the median Fresh / Adapton time ratio for the first 32 batches, excluding startup. "
+      "The last column divides the speedup at 262,144 by the speedup at 16,384. Values above 1 indicate growth.")
+print()
+print("| Case | " + " | ".join(f"{n:,}" for n in sizes) + " | Growth |")
+print("|---|" + "---:|" * (len(sizes)+1))
 for name in names:
-    ratios,curves,last,held = stats(name)
-    print(f"| {name} | {median(ratios[-1]):.2f}× | {held if held<=last else 'Unreached'} | {last} |")
+    ratios = stats(name)[0]
+    speeds = [median(values) for values in ratios]
+    growth = speeds[-1] / speeds[sizes.index(crossover_size)]
+    print(f"| {name} | " + " | ".join(f"{v:,.3f}×" for v in speeds) + f" | {growth:.2f}× |")
+print()
+print(f"## Cross-over at {crossover_size:,}")
+print()
+print("| Case | First sustained lead | Batches observed |")
+print("|---|---:|---:|")
+for name in names:
+    _, _, last, held = stats(name)
+    print(f"| {name} | {held if held <= last else 'Unreached'} | {last} |")

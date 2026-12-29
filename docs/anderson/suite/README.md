@@ -2,8 +2,8 @@
 
 [Daniel Anderson, *Parallel Batch-Dynamic Algorithms*, CMU-CS-23-120 (2023)](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) motivates these sequential experiments. Section numbers below refer to the dissertation. We use independence within a round to identify reusable subcomputations. We implement restricted instances and observations. The timings say nothing about parallel span or the dissertation's performance bounds.
 
-![Cross-over by workload](crossover.png)
 ![Speedup by workload](speedup.png)
+![Cross-over by workload](crossover.png)
 
 ## How to read the measurements
 
@@ -14,9 +14,11 @@
 
 The timer includes installing the graph and the first demand at zero. Input generation, parsing, scheduling the contraction, precomputing ray hits, process launch, printing and checks are outside timing. These fine-grained graphs deliberately expose bookkeeping costs. They use a different baseline from the two native kernels in the parent directory.
 
-Each case runs at 64, 256, 1,024, 4,096 and 16,384 units. A cycle makes 16 batches then undoes them in reverse order. We time three pairs, alternating which implementation runs first. Speedup uses the median ratio of total Fresh time to total Adapton time over the first cycle excluding startup. Shading spans the three ratios. Cross-over is the first batch where the median cumulative time stays below Fresh through the last measured batch, including startup. We extend the inexpensive traces at the largest size to 32 cycles to observe late crossings. Plots zoom near the first sustained lead. The table lists the full observation window.
+Each case runs at 64, 256, 1,024, 4,096, 16,384, 65,536 and 262,144 units. A cycle makes 16 batches then undoes them in reverse order. We time three pairs, alternating which implementation runs first. Speedup uses the median ratio of total Fresh time to total Adapton time over the first cycle excluding startup. Shading spans the three ratios. Cross-over is measured at 16,384 units. It is the first batch where the median cumulative time stays below Fresh through the last measured batch, including startup. We extend the inexpensive traces at 16,384 to 32 cycles to observe late crossings. Plots zoom near the first sustained lead. The table lists the full observation window.
 
-Each run checks every step against a Python calculation outside the timed program. Checksums summarize ordered output or a collection of queries. They are weaker than checking every element. See [samples](runs.csv) and [largest-size results](results.md).
+The two largest sizes extend the original five-size sweep. They use the same executables and one 32-batch cycle per pair. The original measurements are preserved. Compare the same case across sizes. A result above 1× means repair beat Fresh at that size. Growth means the ratio increased between sizes. Some cases change a constant fraction of the input, so a rising curve is not guaranteed. Measurements on this shared machine include scheduling noise.
+
+Each run checks every step against a Python calculation outside the timed program. Checksums summarize ordered output or a collection of queries. They are weaker than checking every element. See [samples](runs.csv) and [speedup by input size and cross-over results](results.md).
 
 ## Workloads and limits
 

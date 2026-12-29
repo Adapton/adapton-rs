@@ -1,5 +1,6 @@
 """Run from suite/ with the native executable as the sole argument."""
 import csv
+import gc
 import subprocess
 import sys
 from pathlib import Path
@@ -11,14 +12,20 @@ def measure(name, n, output):
     repeats = 32 if n == 16384 and name not in ("Local material", "Global light", "List splice", "Forest roots", "LCA") else 1
     trace = [[]] + cycle*repeats
     oracle = expected[:1] + expected[1:]*repeats
-    tokens = [len(inputs), len(gates), len(trace)] + inputs
+    gate_count = len(gates)
+    buf = bytearray()
+    def emit(values):
+        buf.extend(("\n".join(map(str, values))+"\n").encode())
+    emit([len(inputs), gate_count, len(trace)])
+    emit(inputs)
     for gate in gates:
-        tokens.extend(gate)
+        emit(gate)
     for batch in trace:
-        tokens.append(len(batch))
+        emit([len(batch)])
         for edit in batch:
-            tokens.extend(edit)
-    buf = ("\n".join(map(str, tokens))+"\n").encode()
+            emit(edit)
+    del gates, inputs
+    gc.collect()
     rows = []
     for pair in range(3):
         times = {}
@@ -29,7 +36,7 @@ def measure(name, n, output):
                 raise ValueError((name,n,pair,mode))
             times[mode] = [ns for ns,answer in samples]
         for step, answer in enumerate(oracle):
-            rows.append([name,n,len(gates),pair,step,times["fresh"][step],times["graph"][step],answer])
+            rows.append([name,n,gate_count,pair,step,times["fresh"][step],times["graph"][step],answer])
     with output.open("a") as f:
         csv.writer(f, lineterminator="\n").writerows(rows)
 
@@ -39,7 +46,8 @@ if "--resume" not in sys.argv or not out.exists():
     out.write_text("case,n,gates,pair,step,fresh_ns,graph_ns,answer\n")
 with out.open() as f:
     done = {(r["case"], int(r["n"])) for r in csv.DictReader(f)}
-for n in (64, 256, 1024, 4096, 16384):
+for n in (64, 256, 1024, 4096, 16384, 65536, 262144):
     for name in CASES:
         if (name,n) not in done:
+            print(name, n, flush=True)
             measure(name,n,out)
