@@ -1,6 +1,6 @@
 # Tree, graph and rendering experiments
 
-[Batch size and locality](BATCHES.md) · [Batch measurements](batch-results.md)
+[Rake-compress chunk tuning](CHUNKS.md) · [Batch size and locality](BATCHES.md) · [Batch measurements](batch-results.md)
 
 [Daniel Anderson, *Parallel Batch-Dynamic Algorithms*, CMU-CS-23-120 (2023)](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) motivates these sequential experiments. Section numbers below refer to the dissertation. We use independence within a round to identify reusable subcomputations. We implement restricted instances and observations. The timings say nothing about parallel span or the dissertation's performance bounds.
 
