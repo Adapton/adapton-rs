@@ -24,13 +24,12 @@ fn fingerprint(data: &[u8]) -> u64 {
 }
 
 type Node = Thunk<u64>;
-fn leaf(c: &Cell<Vec<u8>>) -> u64 {
-    let data = get(c);
-    if data.len() == 16 {
-        distance(&data)
-    } else {
-        fingerprint(&data)
-    }
+fn spell_leaf(c: &Cell<Vec<u8>>) -> u64 {
+    get(c).chunks_exact(16).map(distance).min().unwrap()
+}
+
+fn hash_leaf(c: &Cell<Vec<u8>>) -> u64 {
+    fingerprint(&get(c))
 }
 
 // A zero multiplier selects minimum. Powers of 257 are always odd.
@@ -44,21 +43,29 @@ fn join((a, b, p): &(Node, Node, u64)) -> u64 {
     }
 }
 
-fn build(cells: &[Cell<Vec<u8>>], id: u64, spell: bool) -> Node {
+fn build(cells: &[Cell<Vec<u8>>], id: u64, spell: bool, width: usize) -> Node {
     let name = Symbol::nat(id);
     if cells.len() == 1 {
-        return thunk(name, leaf, cells[0].clone());
+        return thunk(
+            name,
+            if spell { spell_leaf } else { hash_leaf },
+            cells[0].clone(),
+        );
     }
     let (a, b) = cells.split_at(cells.len() / 2);
     let p = if spell {
         0
     } else {
-        257u32.wrapping_pow((256 * b.len()) as u32) as u64
+        257u32.wrapping_pow((width * b.len()) as u32) as u64
     };
     thunk(
         name,
         join,
-        (build(a, 2 * id, spell), build(b, 2 * id + 1, spell), p),
+        (
+            build(a, 2 * id, spell, width),
+            build(b, 2 * id + 1, spell, width),
+            p,
+        ),
     )
 }
 
@@ -68,6 +75,9 @@ fn main() {
     let n: usize = args[2].parse().unwrap();
     assert!(n.is_power_of_two() && n >= 16);
     let size = if spell { 16 } else { 256 };
+    let group: usize = args.get(4).map_or(1, |s| s.parse().unwrap());
+    assert!(group.is_power_of_two() && group <= n);
+    let width = size * group;
     let mut data: Vec<u8> = (0..n * size)
         .map(|i| {
             let x = (i as u32).wrapping_mul(2654435761);
@@ -80,7 +90,8 @@ fn main() {
     set_mode(Mode::Timing);
     let mut graph = None;
     let mut samples = Vec::new();
-    for step in 0..=128 {
+    let edits = if n > 4096 { 16 } else { 128 };
+    for step in 0..=edits {
         let start = Instant::now();
         let block = if spell && step % 4 == 0 {
             0
@@ -100,17 +111,18 @@ fn main() {
         } else {
             let (cells, root) = graph.get_or_insert_with(|| {
                 let cells: Vec<_> = data
-                    .chunks_exact(size)
+                    .chunks_exact(width)
                     .enumerate()
                     .map(|(i, s)| cell(Symbol::nat((2 * n + i) as u64), s.to_vec()))
                     .collect();
-                let root = build(&cells, 1, spell);
+                let root = build(&cells, 1, spell, width);
                 (cells, root)
             });
             if step > 0 {
+                let chunk = block / group;
                 put(
-                    &cells[block],
-                    data[block * size..(block + 1) * size].to_vec(),
+                    &cells[chunk],
+                    data[chunk * width..(chunk + 1) * width].to_vec(),
                 );
             }
             force(root)
