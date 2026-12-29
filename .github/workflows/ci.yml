@@ -118,6 +118,12 @@ jobs:
       - name: The Rust driver, built with this pull request's adapton-rs
         run: |
           cd self/experiments && cargo build --release --locked
+      - name: Check the v10 binding-view histories
+        run: |
+          views=consensus/experiments/binding-views
+          bin="$RUNNER_TEMP/binding-views"
+          bash "$views/build.sh" - self "$bin"
+          python3 "$views/agreement.py" --rust "$bin/target/release/views"
       - name: Against the standard
         run: python3 consensus/tools/run.py --standard --out out --rust self/experiments/target/release/consensus
       - name: The report

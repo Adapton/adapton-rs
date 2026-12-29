@@ -21,6 +21,24 @@ In [Report 027’s first-chunk experiment](https://adapton.github.io/adapton-rep
 
 The animations illustrate dependencies in recorded examples. Use the timing plots for measurements of a particular implementation.
 
+## How far does a type change travel?
+
+In this [toy type checker](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views), changing an integer to a float creates three errors. A later definition shadows that name, and the visible types agree again. Both engines return the program’s error count, the final binding of `x` and the watched result.
+
+**Fresh** starts from an empty environment on every demand. It loops over the flat array of definitions, resolves `x`, `y` and `z` in a three-entry array and recursively checks each expression, including both branches of a conditional. It uses no chunk tree, hash trie or previous typing results. The shared executable selects Adapton timing mode before measurement. The timed Fresh path makes no Adapton calls.
+
+**Adapton** uses the same recursive checker and three-entry environment. It pays for a tree of chunks at edit zero. Each edit updates one slot, signals its chunk and forces the same root.
+
+![Rust cumulative costs over the first 16 edits at 131,072 definitions](docs/binding-views/crossover.png)
+
+At 131,072 definitions, the graph took **5.26 ms** to build and answer, compared with **1.81 ms** for Fresh. The measured cumulative lead held from **edit 2**. Including startup, the speedup over 512 edits was **112.60×**.
+
+![Rust repair speedup relative to Fresh from 32 through 131,072 definitions](docs/binding-views/speedup.png)
+
+The second plot excludes startup. At 128 definitions the median ratio was 0.76×, favoring Fresh. At 131,072 it reached 345.79×. These are six paired runs per size at K = 6 on one machine, with three names and local type changes. A longer dependency chain can change the result.
+
+[Reproduce the benchmark](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views#measurement-and-replay) · [All sizes](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/results.md) · [Chunk-size sweep](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/tuning.md) · [Consensus proposal](https://github.com/Adapton/adapton-consensus/pull/60)
+
 ## Try two edits
 
 Add the library to a Cargo project with `cargo add adapton-rs`. Version 0.4.0 adds [v9 Standing Demand](https://docs.rs/adapton-rs/0.4.0/adapton_rs/standing/) for observing ordinary roots. The experimental [fixed regions](https://docs.rs/adapton-rs/0.4.0/adapton_rs/standing/region/) require pure maps with fixed dependencies. The v8 APIs below require version 0.3.0 or later. Put this example in `src/main.rs` and run `cargo run`.
