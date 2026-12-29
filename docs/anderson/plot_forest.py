@@ -1,4 +1,5 @@
 """Run from docs/anderson. Report both tuning objectives and fixed-width curves."""
+import argparse
 import csv
 import math
 from collections import defaultdict
@@ -6,14 +7,20 @@ from itertools import accumulate
 from statistics import median
 from chart import ink, teal, orange, grid, parts, label, path, dot, save
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--trees",action="store_true",help="use the general branching forest")
+trees = parser.parse_args().trees
+directory = "trees" if trees else "forest"
+units = "vertices" if trees else "spine vertices"
+actions = "edits" if trees else "exchanges"
 sizes = [16384,65536,262144,1048576]
 layouts = {"position":"#ad4e17", "vertex":"#60718e", "local":"#7a4ab8", "round":teal}
 names = {"position":"Position", "vertex":"Vertex leaves", "local":"Private rounds", "round":"Shared rounds"}
 times = defaultdict(list)
 work = defaultdict(list)
-with open("forest/samples.csv") as source:
+with open(f"{directory}/samples.csv") as source:
     for r in csv.DictReader(source):
-        n,d,t,s,w,i = (int(r[k]) for k in ("spine","demand","trial","random","width","step"))
+        n,d,t,s,w,i = (int(r[k]) for k in ("vertices" if trees else "spine","demand","trial","random","width","step"))
         key = n,d,s,r["policy"],w
         if t == 3:
             assert len(work[key]) == i
@@ -59,9 +66,9 @@ def render(speed):
     parts[:] = ['<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="970" font-family="DejaVu Sans">',
                 '<rect width="100%" height="100%" fill="white"/>']
     label(40,45,"Speedup" if speed else "Cross-over",30,weight=700)
-    subtitle = ("Fresh ÷ Adapton over 32 exchanges, excluding startup. Median of three paired ratios. Log scales."
-                if speed else "Shared rounds at 1,048,576 spine vertices. Median cumulative time, including startup. Three paired trials.")
-    label(40,83,subtitle+" Target width 1,024.",18)
+    subtitle = (f"Fresh ÷ Adapton over 32 {actions}, excluding startup. Median of three paired ratios. Log scales."
+                if speed else f"Shared rounds at 1,048,576 {units}. Median cumulative time, including startup. Three paired trials.")
+    label(40,83,subtitle + (" Target 1,024 events." if trees else " Target width 1,024."),18)
     colors = layouts if speed else {"Fresh":orange, "Direct walk":"#60718e", "Shared rounds":teal}
     for i,(key,color) in enumerate(colors.items()):
         x = 40+255*i
@@ -100,23 +107,23 @@ def render(speed):
                 label(left-9,y(v)+5,f"{v:g}×" if speed else f"{v:.1f} ms",15,"end")
             for xx,caption in labels:
                 label(xx,bottom+25,caption,15,"middle")
-            label(left+width/2,bottom+56,"Spine vertices" if speed else "Exchanges",16,"middle")
+            label(left+width/2,bottom+56,units.capitalize() if speed else actions.capitalize(),16,"middle")
             for color,line in zip(colors.values(),lines):
                 points = [(x(i),y(v)) for i,v in enumerate(line)]
                 path(points,color,3)
                 if speed:
                     for xx,yy in points:
                         dot(xx,yy,color)
-    save("forest/speedup" if speed else "forest/crossover")
+    save(directory + ("/speedup" if speed else "/crossover"))
 
 
 render(True)
 render(False)
-print("# Structural edits\n")
-print("Minimum cumulative cost includes startup and 16 exchanges. Each cross-over column reports the first sustained lead through 32, with every tied width in parentheses. A dash indicates no lead.\n")
+print("# Dynamic rooted trees\n" if trees else "# Structural edits\n")
+print(f"Minimum cumulative cost includes startup and 16 {actions}. Each cross-over column reports the first sustained lead through 32, with every tied width in parentheses. A dash indicates no lead.\n")
 details = []
 for n in sizes:
-    print(f"## {n:,} spine vertices\n")
+    print(f"## {n:,} {units}\n")
     print("| Demand | Schedule | Naming | Best width | Total (ms) | First vs Fresh | First vs walk |")
     print("|---:|---|---|---:|---:|---|---|")
     for d in (1,8):
@@ -131,7 +138,8 @@ for n in sizes:
                     details.append(f"| {n:,} | {desc} | {w} | {curve[16]:.3f} | {fmt(h1)} | {fmt(h2)} | {span} | {median(walk):.2f}× | "+" | ".join(f"{v:,}" for v in counts)+" |")
     print()
 print("## Timings and work by target width\n")
-print("Speedup excludes startup. Brackets give the range of three trials. Work counts sum all 32 exchanges in a separate run.\n")
-print("| n | Demand | Schedule | Naming | Width | Total (ms) | First vs Fresh | First vs walk | Fresh speedup | Walk speedup | Link reads | Misses | Reevaluations | Checks |")
+print(f"Speedup excludes startup. Brackets give the range of three trials. Work counts sum all 32 {actions} in a separate run.\n")
+reads = "Page reads" if trees else "Link reads"
+print(f"| n | Demand | Schedule | Naming | Width | Total (ms) | First vs Fresh | First vs walk | Fresh speedup | Walk speedup | {reads} | Misses | Reevaluations | Checks |")
 print("|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 print("\n".join(details))
