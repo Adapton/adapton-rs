@@ -48,12 +48,21 @@ fn main() {
     let trace: Vec<Vec<_>> = (0..steps)
         .map(|_| (0..next()).map(|_| (next() as usize, next())).collect())
         .collect();
-    let graph = std::env::args().nth(1).unwrap() == "graph";
-    set_mode(Mode::Timing);
+    let mode = std::env::args().nth(1).unwrap();
+    let count = mode == "counts";
+    let graph = count || mode == "graph";
+    set_mode(if count {
+        Mode::Performance
+    } else {
+        Mode::Timing
+    });
     let mut cells = Vec::new();
     let mut nodes = Vec::new();
     let mut out = Vec::new();
     for (step, edits) in trace.iter().enumerate() {
+        if count {
+            reset_stats();
+        }
         let start = Instant::now();
         let answer = if graph {
             if step == 0 {
@@ -96,7 +105,15 @@ fn main() {
             }
             *data.last().unwrap()
         };
-        out.push((start.elapsed().as_nanos(), answer));
+        if count {
+            let s = stats();
+            println!(
+                "{},{},{},{},{}",
+                s.reevaluations, answer, s.edge_signals, s.repair_checks, s.misses
+            );
+        } else {
+            out.push((start.elapsed().as_nanos(), answer));
+        }
     }
     for (ns, answer) in out {
         println!("{ns},{answer}");
