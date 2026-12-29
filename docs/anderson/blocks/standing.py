@@ -40,27 +40,28 @@ def trace(n, k, layout, size):
     return data,forward+undo[::-1],expected+expected[-2::-1]
 
 
-with open('publisher.csv' if publisher else 'standing.csv','w') as f:
-    writer=csv.writer(f,lineterminator='\n')
-    writer.writerow('case,n,width,layout,size,trial,mode,step,ns,answer'.split(','))
-    for n in [4096,16384,65536,262144,1048576]:
-        for k,name in enumerate(['List contraction','BST filter']):
-            print(n,name,flush=True)
-            jobs=[('single',1)]
-            if n>=16384:
-                jobs.extend((layout,b) for b in [16,256] for layout in ['cluster','spread'])
-            if n==1048576:
-                jobs.extend([('repeat',256),('cancel',256)])
-            for layout,size in jobs:
-                data,edits,expected=trace(n,k,layout,size)
-                args=[str(v) for e in edits for v in e]
-                for w in ([1024,4096] if size==1 else [1024]):
-                    for trial in range(3):
-                        order=modes.copy()
-                        rng.shuffle(order)
-                        for mode in order:
-                            raw=subprocess.check_output([sys.argv[1],'--batch',mode,str(k),str(w),str(size),*args],input=data)
-                            rows=[tuple(map(int,r.split(b','))) for r in raw.splitlines()]
-                            if [a for _,a in rows]!=expected:
-                                raise ValueError((n,k,layout,size,mode))
-                            writer.writerows([name,n,w,layout,size,trial,mode,i,ns,a] for i,(ns,a) in enumerate(rows))
+if __name__ == "__main__":
+    with open('publisher.csv' if publisher else 'standing.csv','w') as f:
+        writer=csv.writer(f,lineterminator='\n')
+        writer.writerow('case,n,width,layout,size,trial,mode,step,ns,answer'.split(','))
+        for n in [4096,16384,65536,262144,1048576]:
+            for k,name in enumerate(['List contraction','BST filter']):
+                print(n,name,flush=True)
+                jobs=[('single',1)]
+                if n>=16384:
+                    jobs.extend((layout,b) for b in [16,256] for layout in ['cluster','spread'])
+                if n==1048576:
+                    jobs.extend([('repeat',256),('cancel',256)])
+                for layout,size in jobs:
+                    data,edits,expected=trace(n,k,layout,size)
+                    args=[str(v) for e in edits for v in e]
+                    for w in ([1024,4096] if size==1 else [1024]):
+                        for trial in range(3):
+                            order=modes.copy()
+                            rng.shuffle(order)
+                            for mode in order:
+                                raw=subprocess.check_output([sys.argv[1],'--batch',mode,str(k),str(w),str(size),*args],input=data)
+                                rows=[tuple(map(int,r.split(b','))) for r in raw.splitlines()]
+                                if [a for _,a in rows]!=expected:
+                                    raise ValueError((n,k,layout,size,mode))
+                                writer.writerows([name,n,w,layout,size,trial,mode,i,ns,a] for i,(ns,a) in enumerate(rows))

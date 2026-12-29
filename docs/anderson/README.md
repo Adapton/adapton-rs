@@ -1,6 +1,6 @@
 # Sequential reuse after edits
 
-[Sequence, filter and shading chunks](blocks/README.md) · [Branching forests](trees/README.md) · [Structural edits and demand](forest/README.md) · [Chunk sizes and both objectives](CHUNKS.md) · [21 additional cases](suite/README.md) · [Case results](suite/results.md)
+[One-worker PSAC++ comparison](psac/README.md) · [Sequence, filter and shading chunks](blocks/README.md) · [Branching forests](trees/README.md) · [Structural edits and demand](forest/README.md) · [Chunk sizes and both objectives](CHUNKS.md) · [21 additional cases](suite/README.md) · [Case results](suite/results.md)
 
 ## Fingerprint and spellcheck
 

@@ -151,6 +151,17 @@ fn batches() {
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
     assert!(k < 2 && data.len().is_multiple_of(w) && edits.len().is_multiple_of(size));
+    // For the one-worker comparison only, run twice with fresh graphs in one process.
+    if let Some(policy) = mode.strip_prefix("pair-") {
+        for _ in 0..2 {
+            replay(policy, k, w, size, edits, data.clone());
+        }
+    } else {
+        replay(&mode, k, w, size, edits, data);
+    }
+}
+
+fn replay(mode: &str, k: u8, w: usize, size: usize, edits: &[[usize; 2]], mut data: Vec<u8>) {
     if mode == "adapter" || mode == "trace" {
         return adapter(&data, k, w, size, edits, mode == "trace");
     }
@@ -167,7 +178,7 @@ fn batches() {
         vec![]
     };
     let mut touched = vec![];
-    match mode.as_str() {
+    match mode {
         "fresh" => {}
         "direct" | "group" => {
             let x = cell(Symbol::nat(0), 2u64);
