@@ -5,7 +5,7 @@ use std::time::Instant;
 const TARGET: &[u8; 16] = b"incrementalreuse";
 const MASK: u64 = 0xffff_ffff;
 
-fn distance(word: &[u8]) -> u64 {
+fn distance(word: &[u8; 16]) -> u64 {
     let mut row = std::array::from_fn::<_, 17, _>(|i| i as u64);
     for (i, x) in word.iter().enumerate() {
         let mut diagonal = row[0];
@@ -25,7 +25,13 @@ fn fingerprint(data: &[u8]) -> u64 {
 
 type Node = Thunk<u64>;
 fn spell_leaf(c: &Cell<Vec<u8>>) -> u64 {
-    get(c).chunks_exact(16).map(distance).min().unwrap()
+    get(c)
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(distance)
+        .min()
+        .unwrap()
 }
 
 fn hash_leaf(c: &Cell<Vec<u8>>) -> u64 {
@@ -104,7 +110,7 @@ fn main() {
         }
         let answer = if args[3] == "fresh" {
             if spell {
-                data.chunks_exact(16).map(distance).min().unwrap()
+                data.as_chunks::<16>().0.iter().map(distance).min().unwrap()
             } else {
                 fingerprint(&data)
             }
