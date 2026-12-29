@@ -124,13 +124,18 @@ fn main() {
 }
 
 use standing::region::{self, Region};
-fn fixed(r: &mut Region, cells: &[region::Input<Vec<u8>>], k: u8) -> region::Node<Answer> {
+fn fixed_tree<N>(
+    r: &mut Region,
+    cells: &[N],
+    k: u8,
+    watch: fn(&N) -> &region::Node<Vec<u8>>,
+) -> region::Node<Answer> {
     if cells.len() == 1 {
-        return r.map(cells[0].watch(), move |b| reduce(b, k, || unreachable!()));
+        return r.map(watch(&cells[0]), move |b| reduce(b, k, || unreachable!()));
     }
     let (l, h) = cells.split_at(cells.len() / 2);
-    let a = fixed(r, l, k);
-    let b = fixed(r, h, k);
+    let a = fixed_tree(r, l, k, watch);
+    let b = fixed_tree(r, h, k, watch);
     r.map2(&a, &b, |(x, p), (y, q)| {
         ((x * q + y) & MASK, (p * q) & MASK)
     })
@@ -146,6 +151,9 @@ fn batches() {
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
     assert!(k < 2 && data.len().is_multiple_of(w) && edits.len().is_multiple_of(size));
+    if mode == "adapter" || mode == "trace" {
+        return adapter(&data, k, w, size, edits, mode == "trace");
+    }
     set_mode(Mode::Timing);
     let mut out = vec![];
     let t = Instant::now();
@@ -179,7 +187,7 @@ fn batches() {
         "region" | "eager" | "buffered" => {
             let mut r = Region::new();
             let cells: Vec<_> = data.chunks(w).map(|b| r.input(b.to_vec())).collect();
-            let root = fixed(&mut r, &cells, k);
+            let root = fixed_tree(&mut r, &cells, k, region::Input::watch);
             local = Some((cells, r.observe(&root, Symbol::nat(0))));
         }
         _ => panic!("bad mode"),
@@ -232,5 +240,36 @@ fn batches() {
     }
     for (ns, a) in out {
         println!("{ns},{a}");
+    }
+}
+
+// Parse immutable assignments before timing, just as for the control runs.
+fn adapter(data: &[u8], k: u8, w: usize, size: usize, edits: &[[usize; 2]], trace: bool) {
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|&[i, v]| (i, u8::try_from(v).unwrap()))
+        .collect();
+    set_mode(if trace { Mode::History } else { Mode::Timing });
+    let mut out = Vec::new();
+    let start = Instant::now();
+    let mut r = Region::new();
+    let mut writer = region::ByteBlocks::new(&mut r, data, w).unwrap();
+    let root = fixed_tree(&mut r, writer.leaves(), k, |n| n);
+    let mut output = r.observe(&root, Symbol::nat(0));
+    let answer = output.value();
+    out.push((start.elapsed().as_nanos(), answer.0));
+    for batch in edits.chunks(size) {
+        let start = Instant::now();
+        writer.publish(&mut output, batch).unwrap();
+        output.stabilize();
+        let answer = output.value();
+        out.push((start.elapsed().as_nanos(), answer.0));
+    }
+    if trace {
+        println!("{}", history::into_json(&history()));
+    } else {
+        for (ns, a) in out {
+            println!("{ns},{a}");
+        }
     }
 }

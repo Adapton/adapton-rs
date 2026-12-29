@@ -1,5 +1,9 @@
 """Run from docs/anderson. Read original and Standing trials."""
 import csv
+import sys
+
+publisher = "--publisher" in sys.argv
+study = "publisher" if publisher else "standing"
 from collections import defaultdict
 from itertools import accumulate
 from statistics import median
@@ -8,13 +12,13 @@ from chart import ink, teal, orange, grid, parts, label, path, dot, save
 
 sizes = [4096,16384,65536,262144,1048576]
 cases = ['List contraction','BST filter']
-modes = ['direct','group','region','buffered','eager']
+modes = ['direct','region','buffered','adapter'] if publisher else ['direct','group','region','buffered','eager']
 samples = defaultdict(list)
 old = {}
 with open('blocks/samples.csv') as f:
     for c,n,t,w,i,ns,a in list(csv.reader(f))[1:]:
         old[c,int(n),int(w),int(t),int(i)] = int(ns),int(a)
-with open('blocks/standing.csv') as f:
+with open(f'blocks/{study}.csv') as f:
     for c,n,w,l,b,t,m,i,ns,a in list(csv.reader(f))[1:]:
         n,w,b,t,i = map(int,(n,w,b,t,i))
         key = c,n,w,l,b
@@ -44,27 +48,41 @@ def lead(key,m):
     i=1+max((i for i,(x,y) in enumerate(zip(curve(key,m),fresh)) if x>=y),default=-1)
     return i if i<33 else '—'
 
-print('# Standing measurements')
+print('# ByteBlocks measurements' if publisher else '# Standing measurements')
+if publisher:
+    print()
+    print('## Publisher relative to both region policies')
+    print()
+    print('Each ratio divides the named control time by adapter time. Above one favors the adapter.')
+    print()
+    print('| Client | Size | Width | History | Writes | Region / API | Buffered / API | Buffered / API through 16 |')
+    print('|---|---:|---:|---|---:|---:|---:|---:|')
+    for key in sorted({key for key,m,t in samples}):
+        c,n,w,l,b=key
+        total=median(sum(values(key,'buffered',t)[:17])/sum(values(key,'adapter',t)[:17]) for t in range(3))
+        reg=median(ratios(key,'adapter','region'))
+        buf=median(ratios(key,'adapter','buffered'))
+        print(f'| {c} | {n:,} | {w} | {l} | {b} | {reg:.2f}× | {buf:.2f}× | {total:.2f}× |')
 for c in cases:
     print(f'\n## {c}\n')
     print('| Size | Width | History | Writes | Mode | Fresh speedup [range] | Direct / mode | Startup ms | Total ms through 16 | Cross-over |')
     print('|---:|---:|---|---:|---|---:|---:|---:|---:|---:|')
     for key in sorted({key for key,m,t in samples if key[0]==c}):
         _,n,w,l,b=key
-        for m in (['prior'] if b==1 else [])+['fresh']+modes:
+        for m in (['prior'] if b==1 and not publisher else [])+['fresh']+modes:
             r=ratios(key,m)
             total=curve(key,m)
             comparison='—' if m in ('prior','fresh') else f'{median(ratios(key,m,"direct")):.2f}×'
             print(f'| {n:,} | {w} | {l} | {b} | {m} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {comparison} | {total[0]:.4f} | {total[16]:.4f} | {lead(key,m)} |')
 
-colors=dict(prior='#748290',direct=orange,group='#8055aa',region=teal,buffered='#3475cd',eager='#aa4266',fresh=ink)
-names=dict(prior='Earlier DCG',direct='Direct DCG',group='Group',region='Region',buffered='Buffered',eager='Per write',fresh='Fresh')
+colors=dict(adapter='#a62164',prior='#748290',direct=orange,group='#8055aa',region=teal,buffered='#3475cd',eager='#aa4266',fresh=ink)
+names=dict(adapter='Block API',prior='Earlier DCG',direct='Direct DCG',group='Group',region='Region',buffered='Buffered',eager='Per write',fresh='Fresh')
 for plot in ['speedup','crossover','batches']:
     batch=plot=='batches'
     cross=plot=='crossover'
-    modes_here=modes if batch else ['prior','direct','group','region']
+    modes_here=modes if batch or publisher else ['prior','direct','group','region']
     if cross:
-        modes_here=['fresh']+modes_here[1:]
+        modes_here=['fresh']+(modes_here if publisher else modes_here[1:])
     parts[:]=['<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="930" font-family="DejaVu Sans">',
               '<rect width="100%" height="100%" fill="white"/>']
     label(42,52,'Cross-over' if cross else 'Speedup',34,weight=700)
@@ -98,9 +116,9 @@ for plot in ['speedup','crossover','batches']:
             label(x+i*555/(len(labels)-1),y+294,str(t),17,'middle')
         for m,row in lines.items():
             points=[(x+i*555/(len(row)-1),yy(v)) for i,v in enumerate(row)]
-            path(points,colors[m],3,extra='stroke-dasharray="7 5"' if m in ('group','prior') else '')
+            path(points,colors[m],3,extra='stroke-dasharray="7 5"' if m in ('group','prior','buffered') else '')
             if not cross:
                 for a,b in points:
                     dot(a,b,colors[m])
     label(42,905,'Three trials. '+('Startup at edit zero. See tables for sustained leads.' if cross else 'K and M denote binary multiples. Higher is better. See tables for overlapping curves.'),17)
-    save('blocks/standing-'+plot)
+    save('blocks/'+study+'-'+plot)

@@ -1,0 +1,60 @@
+[
+  {
+    "length": 8,
+    "op": "create",
+    "region": 1,
+    "width": 4,
+    "writer": 1
+  },
+  {
+    "op": "value",
+    "region": 1
+  },
+  {
+    "blocks": [
+      1,
+      0
+    ],
+    "op": "publish",
+    "positions": [
+      5,
+      2,
+      5
+    ],
+    "region": 1,
+    "unchanged": [],
+    "writer": 1
+  },
+  {
+    "op": "stabilize",
+    "region": 1
+  },
+  {
+    "op": "value",
+    "region": 1
+  },
+  {
+    "blocks": [
+      0
+    ],
+    "op": "publish",
+    "positions": [
+      1,
+      1,
+      1
+    ],
+    "region": 1,
+    "unchanged": [
+      0
+    ],
+    "writer": 1
+  },
+  {
+    "op": "stabilize",
+    "region": 1
+  },
+  {
+    "op": "value",
+    "region": 1
+  }
+]

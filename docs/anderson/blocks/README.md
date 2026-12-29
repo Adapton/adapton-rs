@@ -52,3 +52,34 @@ The same machine, compiler flags, CPU and timing definitions as above apply. Thr
 (cd blocks && taskset -c 2 python3 -B standing.py "$driver")
 python3 -B plot_standing.py > blocks/standing.md
 ```
+
+## Byte-block publisher prototype
+
+[Matched tables](publisher.md) · [Timed samples](publisher.csv) · [History example](publication.json) · [History check](publisher.py)
+
+![Speedup](publisher-speedup.png)
+![Cross-over](publisher-crossover.png)
+![Speedup with 256 writes per batch](publisher-batches.png)
+
+In this distinct replay, Block API (adapter) owns an editor copy and private Standing inputs. Build it before sealing the region. Wire the read-only leaves into the same binary reduction. Submit a slice or array of byte assignments, stabilize once, then read. An earlier read can perform pending repairs. Use separate calls when an intermediate result matters. No rollback or isolation is provided. The first invalid index rejects the entire list before editing. A trailing short block is valid. Only touched blocks are published, including blocks whose final bytes equal their initial contents.
+
+The five policies are Fresh, Direct DCG, Region, Buffered and Block API. Region submits every block write and stabilizes once. Buffered is the hand-written first-touch loop. Reuse the Standing traces above with shuffle seed 3902. Preparation of typed assignments is outside timing. API startup includes copying the flat editor input. The other incremental clients reuse the supplied flat input. Timing includes validation, collecting touched blocks, copying, publication, stabilization and demand. Ratios use the paired three-trial median, with the range shown for Fresh speedup. An API ratio above one in the opening table favors the API. This sweep does not measure peak space. History is off during timing.
+
+### Reading History
+
+With History enabled, the optional top-level `standing` array is a side log. It preserves call order without advancing engine meta-time or changing checkpoint indices. The array is omitted from JSON when empty. Clients constructing the native history record explicitly must account for its new field. Reset starts a new log. Separate runs can have different meta-times because the ports allocate clocks at different points.
+
+* `create` records length and width. The one-based ordinal of that entry is the writer ID. The region ID is its first writer’s ID. IDs are local to a history.
+* `publish` records all zero-based positions in order, first-touch block IDs and the submitted blocks whose bytes were unchanged relative to the previous publication. A repeated position and a canceled edit are visible without logging the byte values. An empty call still produces an entry. The log describes submissions, not downstream execution counts.
+* `reject` records the offending index, an unsealed writer in OCaml, or a foreign region in Rust (region zero if the target has no writers). Engine misuse such as stale sessions may fail before logging.
+* `stabilize` and `value` mark explicit demand on the tracked terminal region. `read` denotes a region read from an ordinary consumer. A cached outer force need not reach the region. This log does not instrument unrelated Standing groups or arbitrary writes. Ordinary engine history can separately contain printed values.
+
+From docs/anderson using the same release driver as above, run
+
+```sh
+(cd blocks && taskset -c 2 python3 -B standing.py "$driver" --publisher)
+python3 -B plot_standing.py --publisher > blocks/publisher.md
+(cd blocks && python3 -B publisher.py "$driver" > publication.json)
+```
+
+The last command uses History on a separate tiny replay and removes meta-times only after checking their order. Both native test suites also cover rejected edits, saved snapshots, two writers, an early ordinary read and 29,860 two-batch histories against a direct byte array.

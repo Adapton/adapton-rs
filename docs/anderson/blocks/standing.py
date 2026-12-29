@@ -4,8 +4,9 @@ import random
 import subprocess
 import sys
 
-rng = random.Random(3901)
-modes = ['fresh','direct','group','region','eager','buffered']
+publisher = '--publisher' in sys.argv[2:]
+rng = random.Random(3902 if publisher else 3901)
+modes = ['fresh','direct','region','buffered','adapter'] if publisher else ['fresh','direct','group','region','eager','buffered']
 
 
 def trace(n, k, layout, size):
@@ -39,7 +40,7 @@ def trace(n, k, layout, size):
     return data,forward+undo[::-1],expected+expected[-2::-1]
 
 
-with open('standing.csv','w') as f:
+with open('publisher.csv' if publisher else 'standing.csv','w') as f:
     writer=csv.writer(f,lineterminator='\n')
     writer.writerow('case,n,width,layout,size,trial,mode,step,ns,answer'.split(','))
     for n in [4096,16384,65536,262144,1048576]:
