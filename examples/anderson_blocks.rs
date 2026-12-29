@@ -72,29 +72,20 @@ fn main() {
         .map(|s| s.parse().unwrap())
         .collect();
     let k = args[0] as u8;
-    let w = args[1];
+    let width = std::num::NonZeroUsize::new(args[1]);
     let mut x = if k == 2 { 111 } else { 2 };
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
     set_mode(Mode::Timing);
     let mut state = None;
     let mut samples = vec![];
-    for (step, e) in args[2..].chunks_exact(2).enumerate() {
+    for (step, e) in args[2..].as_chunks::<2>().0.iter().enumerate() {
         let t = Instant::now();
-        let answer = if w == 0 {
-            if step > 0 {
-                if k < 2 {
-                    data[e[0]] = e[1] as u8
-                } else {
-                    x = e[1] as u64
-                }
-            }
-            reduce(&data, k, || x)
-        } else {
+        let answer = if let Some(w) = width {
             let (cs, control, root) = state.get_or_insert_with(|| {
                 let control = cell(Symbol::nat(0), x);
                 let cs: Vec<_> = data
-                    .chunks(w)
+                    .chunks(w.get())
                     .enumerate()
                     .map(|(i, b)| cell(Symbol::nat((data.len() + 1 + i) as u64), b.to_vec()))
                     .collect();
@@ -112,6 +103,15 @@ fn main() {
                 }
             }
             force(root)
+        } else {
+            if step > 0 {
+                if k < 2 {
+                    data[e[0]] = e[1] as u8
+                } else {
+                    x = e[1] as u64
+                }
+            }
+            reduce(&data, k, || x)
         };
         samples.push((t.elapsed().as_nanos(), answer.0));
     }
