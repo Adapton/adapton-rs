@@ -67,6 +67,9 @@ fn build(cs: &[Cell<Vec<u8>>], k: u8, x: &Cell<u64>, id: u64) -> Node {
     )
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--batch") {
+        return batches();
+    }
     let args: Vec<usize> = std::env::args()
         .skip(1)
         .map(|s| s.parse().unwrap())
@@ -116,6 +119,118 @@ fn main() {
         samples.push((t.elapsed().as_nanos(), answer.0));
     }
     for (ns, a) in samples {
+        println!("{ns},{a}");
+    }
+}
+
+use standing::region::{self, Region};
+fn fixed(r: &mut Region, cells: &[region::Input<Vec<u8>>], k: u8) -> region::Node<Answer> {
+    if cells.len() == 1 {
+        return r.map(cells[0].watch(), move |b| reduce(b, k, || unreachable!()));
+    }
+    let (l, h) = cells.split_at(cells.len() / 2);
+    let a = fixed(r, l, k);
+    let b = fixed(r, h, k);
+    r.map2(&a, &b, |(x, p), (y, q)| {
+        ((x * q + y) & MASK, (p * q) & MASK)
+    })
+}
+
+// The editor owns the flat input. Each publication copies a complete block.
+fn batches() {
+    let mut args = std::env::args().skip(2);
+    let mode = args.next().unwrap();
+    let numbers: Vec<usize> = args.map(|s| s.parse().unwrap()).collect();
+    let (k, w, size) = (numbers[0] as u8, numbers[1], numbers[2]);
+    let edits = numbers[3..].as_chunks::<2>().0;
+    let mut data = Vec::new();
+    io::stdin().read_to_end(&mut data).unwrap();
+    assert!(k < 2 && data.len().is_multiple_of(w) && edits.len().is_multiple_of(size));
+    set_mode(Mode::Timing);
+    let mut out = vec![];
+    let t = Instant::now();
+    let mut ordinary = None;
+    let mut group = None;
+    let mut local = None;
+    let buffered = mode == "buffered";
+    let mut seen = if buffered {
+        vec![false; data.len() / w]
+    } else {
+        vec![]
+    };
+    let mut touched = vec![];
+    match mode.as_str() {
+        "fresh" => {}
+        "direct" | "group" => {
+            let x = cell(Symbol::nat(0), 2u64);
+            let cs: Vec<_> = data
+                .chunks(w)
+                .enumerate()
+                .map(|(i, b)| cell(Symbol::nat((data.len() + 1 + i) as u64), b.to_vec()))
+                .collect();
+            let root = build(&cs, k, &x, 1);
+            if mode == "group" {
+                let mut g = standing::Group::new().unwrap();
+                let obs = g.observe(&root).unwrap();
+                group = Some((g, obs));
+            }
+            ordinary = Some((cs, root));
+        }
+        "region" | "eager" | "buffered" => {
+            let mut r = Region::new();
+            let cells: Vec<_> = data.chunks(w).map(|b| r.input(b.to_vec())).collect();
+            let root = fixed(&mut r, &cells, k);
+            local = Some((cells, r.observe(&root, Symbol::nat(0))));
+        }
+        _ => panic!("bad mode"),
+    }
+    for (step, batch) in std::iter::once(&[][..])
+        .chain(edits.chunks(size))
+        .enumerate()
+    {
+        let start = if step == 0 { t } else { Instant::now() };
+        for &[i, v] in batch {
+            data[i] = v as u8;
+            let j = i / w;
+            if let Some((cs, _)) = &ordinary {
+                put(&cs[j], data[j * w..(j + 1) * w].to_vec());
+            }
+            if let Some((cells, s)) = &mut local {
+                if buffered {
+                    if !seen[j] {
+                        seen[j] = true;
+                        touched.push(j);
+                    }
+                } else {
+                    s.set(&cells[j], data[j * w..(j + 1) * w].to_vec());
+                    if mode == "eager" {
+                        s.stabilize();
+                    }
+                }
+            }
+        }
+        let answer = if let Some((cells, s)) = &mut local {
+            for j in touched.drain(..) {
+                s.set(&cells[j], data[j * w..(j + 1) * w].to_vec());
+                seen[j] = false;
+            }
+            if step > 0 && mode != "eager" {
+                s.stabilize();
+            }
+            s.value()
+        } else if let Some((g, o)) = &group {
+            if step > 0 {
+                g.stabilize().unwrap();
+            }
+            g.value(o).unwrap()
+        } else if let Some((_, root)) = &ordinary {
+            force(root)
+        } else {
+            reduce(&data, k, || unreachable!())
+        };
+        out.push((start.elapsed().as_nanos(), answer.0));
+    }
+    for (ns, a) in out {
         println!("{ns},{a}");
     }
 }

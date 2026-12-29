@@ -29,3 +29,26 @@ cd docs/anderson
 (cd blocks && taskset -c 2 python3 -B run.py "$driver")
 python3 -B plot_blocks.py > blocks/results.md
 ```
+
+## Standing and batch boundaries
+
+[Timings and ranges](standing.md) · [Raw samples](standing.csv) · [Replay](standing.py)
+
+![Speedup](standing-speedup.png)
+![Cross-over](standing-crossover.png)
+![Speedup for 256 writes](standing-batches.png)
+
+The single-edit comparison reuses the list and filter histories above at widths 1,024 and 4,096. All single-edit results are checked against the earlier samples. **Earlier DCG** (prior) uses those historical timings, including its own Fresh denominator. Its editor gets the old block from a cell. In the new comparison every editor retains the same flat byte array, updates it in place and publishes a copy of a modified block. Fresh needs only the flat array. Use the matched Direct / mode column for the effect of Standing. A ratio above one favors the mode. Each ratio is a median of three paired time ratios, so dividing two reported medians need not give the third.
+
+- **Direct DCG** forces the root once after all writes. **Group** registers that same ordinary root with Standing, stabilizes once per batch and reads the observer. Registration includes initial demand.
+- **Region** builds a fixed graph of block reductions and pairwise joins with one terminal Standing observation. Each write publishes a new block. Stabilize once after all writes, then read. The region and DCG share the reduction, tree shape and editor contract. They differ in scheduling, memory representation, equality checks and block access. This is a whole-policy comparison.
+- **Per write** (eager) stabilizes the region on each write but returns only the final output. **Buffered** marks touched blocks in the editor, publishes each once in first-touch order and stabilizes the region once. The timer includes maintaining the touched set. This client-side optimization assumes no intervening observations or side effects. It does not add isolation or rollback.
+
+For 16 and 256 writes per batch, fix width 1,024 and start at 16,384 elements. The first batch starts at index 3, the next at 7,922. Each successive start advances by 7,919 modulo n. Cluster walks adjacent positions. Spread strides by n divided by batch size. List edits toggle absence and filter edits replace x with 250 − x. At 1,048,576 also replay 256 writes at a single position, either assigning successive values (repeat) or toggling until the initial value returns (cancel). Undo every batch and every write in reverse order. We check the full-demand fingerprint against a flat Python calculation at startup and after every batch. Intermediate eager stabilizations are timed but their outputs are not inspected.
+
+The same machine, compiler flags, CPU and timing definitions as above apply. Three trials per history shuffle the six policies using seed 3901. The cross-over figure shows the three matched single-edit policies and Fresh. The batch chart shows the five incremental policies. The tables include startup, both additional batch histories and timings through 16. One deterministic trace per configuration limits generalization. From docs/anderson with the same driver built above, run
+
+```sh
+(cd blocks && taskset -c 2 python3 -B standing.py "$driver")
+python3 -B plot_standing.py > blocks/standing.md
+```
