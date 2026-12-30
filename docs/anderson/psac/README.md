@@ -1,5 +1,7 @@
 # One worker, two runtimes
 
+The raw mode `direct` is scoped by port. For `rs` it means Demand driven (DD), labeled Demanded. For `cpp` it means PSAC++ publishes every write and propagates once per batch.
+
 [Tables and ranges](results.md) · [Raw trials](samples.csv) · [C++](blocks.cpp) · [Rust](../../../examples/anderson_blocks.rs) · [Runner](run.py)
 
 Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf), §10.6, points to [PSAC++](https://github.com/cmuparlay/psac/tree/2bb497ff29c227867228d4bedc7864af0fe06f52). We run the [bundled scheduler](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/parlay/scheduler.h#L232-L245) with PARLAY_NUM_THREADS=1. The executable checks the worker count and Linux thread count. It retains psac_par. Its [PNode](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/types.hpp#L491-L502) skips clean branches during change propagation.
@@ -9,7 +11,7 @@ Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/defau
 A new PSAC++ client mirrors the [Adapton block benchmark](../blocks/README.md). These are the two adapted reductions. The original C++ list benchmark shuffles linked pieces and the BST benchmark inserts keys. Here both clients have a fixed balanced tree, 1,024 bytes per block and a 30-bit base-257 ordered fingerprint. List toggles membership using byte 255. Filter replaces x with 250 − x and retains bytes below 125. The first two single edits touch positions 3 and 7,922 modulo n. Batch histories start there and write 256 consecutive or uniformly spaced positions per demand. Width stays fixed. Input sizes are binary multiples through 1,048,576 elements.
 
 - Fresh scans the updated flat array in each language.
-- PSAC++ direct and Direct DCG publish a block per write. PSAC++ calls psac_propagate once. Adapton forces the root once. Region uses a fixed Standing graph and one terminal demand.
+- PSAC++ direct and Demanded publish a block per write. PSAC++ calls psac_propagate once. Adapton forces the root once. Region uses a fixed Standing graph and one terminal demand.
 - PSAC++ buffered API is our C++ editor matching the Standing block API. Both own an extra copy of the input, validate a batch, track blocks in first-touch order and publish one complete snapshot per touched block. The separate buffered rows implement this by hand without the extra copy or validation. The C++ editor is local benchmark code.
 - Scripts prepare assignments outside timing. Each run builds its own graph and demands the first answer, then measures 16 batches and their inverses. We include writes, publication, propagation and reading the output. We separately time PSAC++ garbage collection after each repair and add that elapsed time to the primary results. The raw ns field excludes it. Rust has no separate collector call. Parsing, worker initialization, process launch, resetting the editor session between runs, final graph teardown, printing and oracle checks are outside timing.
 
@@ -23,7 +25,7 @@ Median of trial means across all 32 repairs, second run. Spread touches many mor
 
 ![Cross-over](crossover.png)
 
-The two panels per client include startup at edit zero. Compare PSAC++ with C++ Fresh, and DCG and Region with Rust Fresh. Cross-over is the first strict lead in pointwise median cumulative time sustained through edit 32. First and second runs occur in one process with new graphs. Neither run reuses the previous graph. The second can reuse runtime initialization and allocator state. At 1M, PSAC++ direct first build took about 44 ms and had no sustained lead on single edits within 32. The second build crossed at edit 1 in both clients. This comparison does not isolate the source of the first-use cost.
+The two panels per client include startup at edit zero. Compare PSAC++ with C++ Fresh, and Demanded and Region with Rust Fresh. Cross-over is the first strict lead in pointwise median cumulative time sustained through edit 32. First and second runs occur in one process with new graphs. Neither run reuses the previous graph. The second can reuse runtime initialization and allocator state. At 1M, PSAC++ direct first build took about 44 ms and had no sustained lead on single edits within 32. The second build crossed at edit 1 in both clients. This comparison does not isolate the source of the first-use cost.
 
 ## Does the parallel structure participate in repair?
 

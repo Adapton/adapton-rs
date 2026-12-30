@@ -65,7 +65,7 @@ if publisher:
         print(f'| {c} | {n:,} | {w} | {l} | {b} | {reg:.2f}× | {buf:.2f}× | {total:.2f}× |')
 for c in cases:
     print(f'\n## {c}\n')
-    print('| Size | Width | History | Writes | Mode | Fresh speedup [range] | Direct / mode | Startup ms | Total ms through 16 | Cross-over |')
+    print('| Size | Width | History | Writes | Mode | Fresh speedup [range] | Demanded / mode | Startup ms | Total ms through 16 | Cross-over |')
     print('|---:|---:|---|---:|---|---:|---:|---:|---:|---:|')
     for key in sorted({key for key,m,t in samples if key[0]==c}):
         _,n,w,l,b=key
@@ -73,10 +73,10 @@ for c in cases:
             r=ratios(key,m)
             total=curve(key,m)
             comparison='—' if m in ('prior','fresh') else f'{median(ratios(key,m,"direct")):.2f}×'
-            print(f'| {n:,} | {w} | {l} | {b} | {m} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {comparison} | {total[0]:.4f} | {total[16]:.4f} | {lead(key,m)} |')
+            print(f'| {n:,} | {w} | {l} | {b} | {"Demanded" if m=="direct" else m} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {comparison} | {total[0]:.4f} | {total[16]:.4f} | {lead(key,m)} |')
 
 colors=dict(adapter='#a62164',prior='#748290',direct=orange,group='#8055aa',region=teal,buffered='#3475cd',eager='#aa4266',fresh=ink)
-names=dict(adapter='Block API',prior='Earlier DCG',direct='Direct DCG',group='Group',region='Region',buffered='Buffered',eager='Per write',fresh='Fresh')
+names=dict(adapter='Block API',prior='Earlier DCG',direct='Demanded',group='Group',region='Region',buffered='Buffered',eager='Per write',fresh='Fresh')
 for plot in ['speedup','crossover','batches']:
     batch=plot=='batches'
     cross=plot=='crossover'

@@ -1,5 +1,7 @@
 # Sequence, filter and shading chunks
 
+**Demand driven (DD)** is the most direct use of Adapton’s API. Publish input changes, then explicitly force the root when its value is needed. The dynamic computation graph (DCG) repairs the dependencies on demand. **Demanded** is the short plot and table label. In Adapton driver arguments, source code and raw CSV rows, `direct` means this same DD policy. Preserve that identifier for replay. Group uses the same ordinary graph with a registered Standing observation.
+
 [Two objectives and trial ranges](results.md) · [All observations](samples.csv) · [Original cases](../suite/README.md)
 
 Daniel Anderson’s [*Parallel Batch-Dynamic Algorithms*](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf), CMU-CS-23-120, §10.6 motivates these sequential adaptations. We keep the observations and edit addresses of the original circuit suite, change the reduction to a balanced tree of contiguous blocks and compare with a flat Fresh scan of the same input. This is a separate implementation experiment. The specialized scan and the older gate interpreter have different costs.
@@ -38,9 +40,9 @@ python3 -B plot_blocks.py > blocks/results.md
 ![Cross-over](standing-crossover.png)
 ![Speedup for 256 writes](standing-batches.png)
 
-The single-edit comparison reuses the list and filter histories above at widths 1,024 and 4,096. All single-edit results are checked against the earlier samples. **Earlier DCG** (prior) uses those historical timings, including its own Fresh denominator. Its editor gets the old block from a cell. In the new comparison every editor retains the same flat byte array, updates it in place and publishes a copy of a modified block. Fresh needs only the flat array. Use the matched Direct / mode column for the effect of Standing. A ratio above one favors the mode. Each ratio is a median of three paired time ratios, so dividing two reported medians need not give the third.
+The single-edit comparison reuses the list and filter histories above at widths 1,024 and 4,096. All single-edit results are checked against the earlier samples. **Earlier DCG** (prior) uses those historical timings, including its own Fresh denominator. Its editor gets the old block from a cell. In the new comparison every editor retains the same flat byte array, updates it in place and publishes a copy of a modified block. Fresh needs only the flat array. Use the matched Demanded / mode column for the effect of Standing. A ratio above one favors the mode. Each ratio is a median of three paired time ratios, so dividing two reported medians need not give the third.
 
-- **Direct DCG** forces the root once after all writes. **Group** registers that same ordinary root with Standing, stabilizes once per batch and reads the observer. Registration includes initial demand.
+- **Demanded** forces the root once after all writes. **Group** registers that same ordinary root with Standing, stabilizes once per batch and reads the observer. Registration includes initial demand.
 - **Region** builds a fixed graph of block reductions and pairwise joins with one terminal Standing observation. Each write publishes a new block. Stabilize once after all writes, then read. The region and DCG share the reduction, tree shape and editor contract. They differ in scheduling, memory representation, equality checks and block access. This is a whole-policy comparison.
 - **Per write** (eager) stabilizes the region on each write but returns only the final output. **Buffered** marks touched blocks in the editor, publishes each once in first-touch order and stabilizes the region once. The timer includes maintaining the touched set. This client-side optimization assumes no intervening observations or side effects. It does not add isolation or rollback.
 
@@ -63,7 +65,7 @@ python3 -B plot_standing.py > blocks/standing.md
 
 In this distinct replay, Block API (adapter) owns an editor copy and private Standing inputs. Build it before sealing the region. Wire the read-only leaves into the same binary reduction. Submit a slice or array of byte assignments, stabilize once, then read. An earlier read can perform pending repairs. Use separate calls when an intermediate result matters. No rollback or isolation is provided. The first invalid index rejects the entire list before editing. A trailing short block is valid. Only touched blocks are published, including blocks whose final bytes equal their initial contents.
 
-The five policies are Fresh, Direct DCG, Region, Buffered and Block API. Region submits every block write and stabilizes once. Buffered is the hand-written first-touch loop. Reuse the Standing traces above with shuffle seed 3902. Preparation of typed assignments is outside timing. API startup includes copying the flat editor input. The other incremental clients reuse the supplied flat input. Timing includes validation, collecting touched blocks, copying, publication, stabilization and demand. Ratios use the paired three-trial median, with the range shown for Fresh speedup. An API ratio above one in the opening table favors the API. This sweep does not measure peak space. History is off during timing.
+The five policies are Fresh, Demanded, Region, Buffered and Block API. Region submits every block write and stabilizes once. Buffered is the hand-written first-touch loop. Reuse the Standing traces above with shuffle seed 3902. Preparation of typed assignments is outside timing. API startup includes copying the flat editor input. The other incremental clients reuse the supplied flat input. Timing includes validation, collecting touched blocks, copying, publication, stabilization and demand. Ratios use the paired three-trial median, with the range shown for Fresh speedup. An API ratio above one in the opening table favors the API. This sweep does not measure peak space. History is off during timing.
 
 ### Reading History
 
@@ -92,11 +94,11 @@ The primary result covers the entire input. Secondary demand means reading the l
 
 ![Fresh recomputation time divided by policy repair time](demand-fresh.png)
 
-![Direct DCG repair time divided by policy repair time](demand.png)
+![Demanded repair time divided by policy repair time](demand.png)
 
-Always demand the whole ordered fingerprint. After that, ask for its left half every edit, every eighth edit or only after the final undo. Period 32 covers the last case. Width is 1,024 and input sizes run from 16,384 to 1,048,576. Alternate between halves with offsets (7,919 × t + 3) modulo half the length. The first two edits touch 3 and n/2 + 7,922. Use the same list and filter assignments as above. Undo the 16 edits in reverse. Direct and Group force the already shared left subtree on request. Group registers only the whole result. Region retains the left summary in a bundled output. Rust has no separate pair in this test. OCaml also runs Standing.pair, which scans the selected dependency set to refresh each export. Its roots can be forced separately.
+Always demand the whole ordered fingerprint. After that, ask for its left half every edit, every eighth edit or only after the final undo. Period 32 covers the last case. Width is 1,024 and input sizes run from 16,384 to 1,048,576. Alternate between halves with offsets (7,919 × t + 3) modulo half the length. The first two edits touch 3 and n/2 + 7,922. Use the same list and filter assignments as above. Undo the 16 edits in reverse. Demanded and Group force the already shared left subtree on request. Group registers only the whole result. Region retains the left summary in a bundled output. Rust has no separate pair in this test. OCaml also runs Standing.pair, which scans the selected dependency set to refresh each export. Its roots can be forced separately.
 
-The runner checks both outputs against half scans after each edit. A missing demand is encoded as −1. Five trials per client shuffle schedules and policies together with seed 4101. A sixth replay counts executed leaves and binary joins, omitting elapsed times. Fresh scans the two halves and combines their summaries. OCaml Fresh also copies both slices. The Direct comparison uses an already incremental baseline. Both comparisons exclude startup. Width, demand and edit schedule match within each ratio. Startup includes constructing and demanding the whole root. Each timed edit includes publishing a snapshot, refreshing the whole answer and reading any requested second view. Timings use the same release setup and pinned CPU above on 29 December under variable machine load. Compare within this replay.
+The runner checks both outputs against half scans after each edit. A missing demand is encoded as −1. Five trials per client shuffle schedules and policies together with seed 4101. A sixth replay counts executed leaves and binary joins, omitting elapsed times. Fresh scans the two halves and combines their summaries. OCaml Fresh also copies both slices. The Demanded comparison uses an already incremental baseline. Both comparisons exclude startup. Width, demand and edit schedule match within each ratio. Startup includes constructing and demanding the whole root. Each timed edit includes publishing a snapshot, refreshing the whole answer and reading any requested second view. Timings use the same release setup and pinned CPU above on 29 December under variable machine load. Compare within this replay.
 
 From docs/anderson with the same driver, run
 
@@ -107,7 +109,7 @@ python3 -B plot_demand.py > blocks/demand.md
 
 ### Performance profile replay
 
-[Tables](performance.md) · [Samples](performance.csv) · [Fresh comparison](performance-fresh.png) · [Direct comparison](performance.png)
+[Tables](performance.md) · [Samples](performance.csv) · [Fresh comparison](performance-fresh.png) · [Demanded comparison](performance.png)
 
 On 29 December 2026 the same driver ran again on AC, CPU 2, with powerprofilesctl reporting performance, intel_pstate governor powersave and energy preference performance. Rust 1.91.1 release ran first, OCaml 5.4.1 with Dune release second. Each replay reproduced every non-timing field. Machine load varied between runs. The earlier profile was not controlled as one arm of a paired experiment.
 

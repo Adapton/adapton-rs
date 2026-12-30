@@ -40,7 +40,7 @@ print('# Whole result plus an optional left-half result\n')
 print('Ratios above one favor the row policy. Total includes startup through edit 16. Cross-over is the first strict cumulative median lead sustained through edit 32. Counts exclude startup.\n')
 for c in cases:
     print('## '+c+'\n')
-    print('| Elements | Period | Policy | Repair µs | Direct / policy [range] | Fresh speedup | Startup ms | Total ms | Cross-over | Leaves | Joins |')
+    print('| Elements | Period | Policy | Repair µs | Demanded / policy [range] | Fresh speedup | Startup ms | Total ms | Cross-over | Leaves | Joins |')
     print('|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|')
     for n in sizes:
         for p in periods:
@@ -53,13 +53,13 @@ for c in cases:
                 lead=1+max((i for i,(a,b) in enumerate(zip(cum,fresh)) if a>=b),default=-1)
                 assert len(work[k])==33
                 l,j=map(sum,zip(*work[k][1:]))
-                print(f'| {n:,} | {p} | {m} | {t:.3f} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {median(ratio(k,"fresh")):.2f}× | {cum[0]:.4f} | {cum[16]:.4f} | {lead if lead<=32 else "—"} | {l} | {j} |')
+                print(f'| {n:,} | {p} | {"Demanded" if m=="direct" else m} | {t:.3f} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {median(ratio(k,"fresh")):.2f}× | {cum[0]:.4f} | {cum[16]:.4f} | {lead if lead<=32 else "—"} | {l} | {j} |')
     if c!=cases[-1]:
         print()
 
 for baseline,title,numerator,control,suffix in [
     ('fresh','Speedup over Fresh','Fresh recomputation time','Fresh','-fresh'),
-    ('direct','Gain over Direct DCG','Direct DCG repair time','Direct',''),
+    ('direct','Gain over Demanded','Demanded repair time','Demanded',''),
 ]:
     parts[:]=['<svg xmlns="http://www.w3.org/2000/svg" width="1410" height="920" font-family="DejaVu Sans">','<rect width="100%" height="100%" fill="white"/>']
     label(42,53,title,33,weight=700)
@@ -74,7 +74,7 @@ for baseline,title,numerator,control,suffix in [
     for i,(m,col) in enumerate(colors.items()):
         x=650+182*i
         path([(x,42),(x+26,42)],col,4)
-        label(x+32,48,dict(direct='Direct',group='Group',region='Bundled',pair='Pair')[m],18)
+        label(x+32,48,dict(direct='Demanded',group='Group',region='Bundled',pair='Pair')[m],18)
     values={k:log2(median(ratio(k,baseline))) for k in work if k[-1] in colors}
     lo=min(0 if baseline=="fresh" else -1,floor(min(values.values())))
     hi=max(1,ceil(max(values.values())))
