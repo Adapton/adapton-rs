@@ -1,4 +1,4 @@
-# Secondary demand
+# Whole result plus an optional left-half result
 
 Ratios above one favor the row policy. Total includes startup through edit 16. Cross-over is the first strict cumulative median lead sustained through edit 32. Counts exclude startup.
 
