@@ -129,3 +129,31 @@ Each point uses five matched histories. Region publishes on every assignment. Bu
 (cd blocks && taskset -c 2 python3 -B touch.py "$driver")
 python3 -B plot_touch.py > blocks/touch.md
 ```
+
+## Selective demand
+
+[Trials, first and sustained leads, memory, counts and independent repeat](selective.md) · [Main samples](selective.csv) · [Endpoint repeat](selective-confirm.csv) · [Replay](selective.py)
+
+![Gain over Demanded by share read](selective-gain.png)
+![Speedup over Fresh by input size](selective-speedup.png)
+![Cumulative elapsed time](selective-crossover.png)
+
+Split the list or filter input into 100 disjoint trees with 1, 2, 4 or 10 leaves each. Each leaf holds 1,024 bytes. Return an ordered vector of 30-bit fingerprints for 1, 5, 10, 25, 50 or 100 trees. There is no global reduction. Fixed starts at tree 0. Moving switches between start 0 and start 50 every four edits, wrapping at 100. At full visibility this rotates the answer order. The two windows are disjoint for all lower shares. Demand zero uses start 0.
+
+Input byte i is (37i + 23) modulo 251. In order, edit trees 0, 50, 1, 51, 4, 54, 9, 59, 24, 74, 49, 99, 0, 50, 1, 51. For zero-based step t the local offset is (7919t + 3) modulo tree length. The first edits therefore hit byte 3 and tree 50 at offset 7922 modulo its length. List writes 255, removing that element. Filter switches membership by replacing a byte below 125 with 250 and any other byte with 0. Undo in reverse. The oracle independently scans each edited subtree, saves the full reference vector and checks every requested component at startup and after each edit. The schedule favors low-index roots in both halves. The percentages describe requested outputs, not random edit probabilities.
+
+- Fresh scans only requested trees. Input preparation and answer storage allocation precede timing. Rust slices the input, OCaml prepares 100 byte arrays for all policies.
+- Demanded (`direct`) constructs all 100 ordinary trees and forces only requested roots. Group (all) registers all 100, stabilizes after each edit and reads the requested outputs. Group (visible) registers only the requested prefix, available for fixed windows. Both Groups construct the same trees as Demanded.
+- Region builds and observes 100 independent fixed regions. Only the tree receiving a write can be dirty. Region settles that tree immediately. Region on read (`deferred`) leaves it pending until a value request settles it. Both pay for all initial observations. No new API is needed.
+
+Use the release drivers above with GNU time, CPU 2, AC, performance profile and performance energy preference (intel_pstate powersave governor). Measured 29 December 2026, rustc 1.91.1 and OCaml 5.4.1, Dune 3.25. Trial order shuffles policies using seed 4102. Five process trials per cell precede a separate counting replay (trial 5, zero elapsed fields). The confirmation repeats only the largest size at 100% then 1%, seed 4103. The main sweep ran Rust then OCaml, the confirmation in reverse order. Load varied. Compare paired ratios within runs.
+
+Repair includes the edit, publication, any stabilization and filling the result vector. Step zero includes graph construction and the first request. Exclude printing and process launch. Report median paired time ratios over steps 1–32. The first and sustained strict leads use pointwise medians of cumulative times versus Fresh through step 32. GNU time peak RSS is a process high-water mark including runtime and I/O, recorded once per timed trial. The tables report median MiB. Dependency reads count one input per executed leaf and two children per executed join. This measures kernel work, excluding internal validation, registration scans and cached root lookups. A first visit to a previously hidden tree can include its initial reductions.
+
+From docs/anderson, with the absolute driver path in `driver`, run
+
+```sh
+(cd blocks && taskset -c 2 python3 -B selective.py "$driver")
+(cd blocks && taskset -c 2 python3 -B selective.py "$driver" --confirm)
+python3 -B plot_selective.py > blocks/selective.md
+```

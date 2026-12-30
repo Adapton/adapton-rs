@@ -150,3 +150,115 @@ pub(super) fn run<const C: bool>(
         println!("{ns},{a},{b},{l},{j}");
     }
 }
+
+// One query returns a vector of independent fingerprints. No whole-tree force.
+pub(super) fn selective<const C: bool>(
+    policy: &str,
+    kind: u8,
+    width: usize,
+    visible: usize,
+    edits: &[[usize; 2]],
+    mut data: Vec<u8>,
+) {
+    const ROOTS: usize = 100;
+    let (schedule, mode) = policy.split_once('-').unwrap();
+    let moving = schedule == "moving";
+    let span = data.len() / ROOTS;
+    assert!(matches!(schedule, "fixed" | "moving") && (1..=ROOTS).contains(&visible));
+    assert!(span >= width && data.len() == ROOTS * span && span.is_multiple_of(width));
+    let blocks = span / width;
+    let mut answers = vec![vec![0; visible]; edits.len() + 1];
+    let mut samples = Vec::with_capacity(answers.len());
+    set_mode(Mode::Timing);
+    let start = Instant::now();
+    let mut ordinary = None;
+    let mut group = None;
+    let mut regions = Vec::new();
+    match mode {
+        "fresh" => {}
+        "direct" | "group" | "visible" => {
+            let cells: Vec<_> = data
+                .chunks(width)
+                .enumerate()
+                .map(|(i, b)| cell(Symbol::nat((data.len() + 1 + i) as u64), b.to_vec()))
+                .collect();
+            // All 100 roots are at the same binary heap depth.
+            let roots: Vec<_> = cells
+                .chunks(blocks)
+                .enumerate()
+                .map(|(i, b)| graph::<C>(b, kind, 128 + i as u64))
+                .collect();
+            if mode != "direct" {
+                assert!(!moving || mode != "visible");
+                let mut g = standing::Group::new().unwrap();
+                let len = if mode == "visible" { visible } else { ROOTS };
+                let observers: Vec<_> =
+                    roots[..len].iter().map(|r| g.observe(r).unwrap()).collect();
+                group = Some((g, observers));
+            }
+            ordinary = Some((cells, roots));
+        }
+        "region" | "deferred" => {
+            for (i, part) in data.chunks(span).enumerate() {
+                let mut r = Region::new();
+                let inputs: Vec<_> = part.chunks(width).map(|b| r.input(b.to_vec())).collect();
+                let root = fixed::<C>(&mut r, &inputs, kind);
+                regions.push((inputs, r.observe(&root, Symbol::nat(i as u64))));
+            }
+        }
+        _ => panic!("unknown policy"),
+    }
+    for (step, row) in answers.iter_mut().enumerate() {
+        let first = if moving {
+            (step / 4 % 2) * (ROOTS / 2)
+        } else {
+            0
+        };
+        let t = if step == 0 { start } else { Instant::now() };
+        if step > 0 {
+            let [i, value] = edits[step - 1];
+            data[i] = value as u8;
+            let j = i / width;
+            let snapshot = &data[j * width..(j + 1) * width];
+            if let Some((cells, _)) = &ordinary {
+                put(&cells[j], snapshot.to_vec());
+                if let Some((g, _)) = &group {
+                    g.stabilize().unwrap();
+                }
+            } else if !regions.is_empty() {
+                let (inputs, s) = &mut regions[i / span];
+                s.set(&inputs[j % blocks], snapshot.to_vec());
+                if mode == "region" {
+                    s.stabilize();
+                }
+            }
+        }
+        for (offset, result) in row.iter_mut().enumerate() {
+            let i = (first + offset) % ROOTS;
+            *result = if let Some((g, obs)) = &group {
+                g.value(&obs[i]).unwrap()
+            } else if let Some((_, roots)) = &ordinary {
+                force(&roots[i])
+            } else if !regions.is_empty() {
+                regions[i].1.value()
+            } else {
+                reduce(&data[i * span..(i + 1) * span], kind, || unreachable!())
+            }
+            .0;
+        }
+        let ns = t.elapsed().as_nanos();
+        let (l, j) = if C {
+            WORK.with(|c| c.replace((0, 0)))
+        } else {
+            (0, 0)
+        };
+        samples.push((ns, l, j));
+    }
+    for ((ns, l, j), row) in samples.into_iter().zip(answers) {
+        print!("{ns},{l},{j}");
+        for h in row {
+            print!(",{h}");
+        }
+        println!();
+    }
+}

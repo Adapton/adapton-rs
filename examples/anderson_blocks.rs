@@ -153,6 +153,12 @@ fn batches() {
     let edits = numbers[3..].as_chunks::<2>().0;
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
+    if let Some(policy) = mode.strip_prefix("select-") {
+        if let Some(name) = policy.strip_prefix("count-") {
+            return demand::selective::<true>(name, k, w, size, edits, data);
+        }
+        return demand::selective::<false>(policy, k, w, size, edits, data);
+    }
     if let Some(policy) = mode.strip_prefix("demand-") {
         if let Some(name) = policy.strip_prefix("count-") {
             return demand::run::<true>(name, k, w, size, edits, data);
