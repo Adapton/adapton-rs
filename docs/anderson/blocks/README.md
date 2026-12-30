@@ -100,3 +100,18 @@ From docs/anderson with the same driver, run
 (cd blocks && taskset -c 2 python3 -B demand.py "$driver")
 python3 -B plot_demand.py > blocks/demand.md
 ```
+
+## Distinct blocks touched
+
+[Tables](touch.md) · [Raw samples](touch.csv) · [Generator](touch.py)
+
+![Time versus touched blocks](touch.png)
+
+Hold the list fingerprint, whole demand, n = 1,048,576, width 1,024 and 256 assignments per batch fixed. At each power of two d from 1 to 256, sample d different blocks and one position in each. Cycle through these positions in the sampled order. In change, the last write to each position differs from the old value. In restore, it restores the old value. At d = 256 restore is necessarily a single unchanged assignment per position. Invert all 16 batches in reverse order. Seeds 42000–42004 select positions and values. Seed 4201 shuffles the policy order. Each fresh process checks 33 answers against a positional polynomial oracle. The first seed also checks the forward endpoint by scanning all bytes.
+
+Each point uses five matched histories. Region publishes on every assignment. Buffered and adapter submit one snapshot per distinct block. Submitted counts and payload bytes are computed from the addresses and policy, excluding runtime copies and construction. Peak memory is the maximum resident size of the whole driver process measured with GNU time, including input and argument parsing. The repeated RSS field is one observation per process. Total includes startup through edit 16. Repair divides summed post-startup time by 32. Wins count strict paired leads out of five. Use the same pinned release setup as above. Timing excludes generating and parsing edits. From docs/anderson run
+
+```sh
+(cd blocks && taskset -c 2 python3 -B touch.py "$driver")
+python3 -B plot_touch.py > blocks/touch.md
+```
