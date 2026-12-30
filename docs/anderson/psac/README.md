@@ -188,3 +188,38 @@ Every timed step returns a vector of answers. Query generation, decoding, reserv
 ![Speedup](ranges-speedup.png)
 
 ![Cross-over](ranges-crossover.png)
+
+## BST splits and inverse merges
+
+[Trials](bst.csv) · [Tables and capacity choices](bst.md) · [Runner](bst.py) · [C++](bst.cpp) · [Rust](../../../examples/anderson_bst.rs)
+
+The [PSAC++ dynamic BST benchmark](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_bst_mapreduce.cpp) inserts batches and propagates map-reduce. We use its [Bst implementation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/bst.hpp) with integer keys as values and ask for the sum of their squares. This inexpensive aggregate can also be maintained by adding or subtracting the contribution of each changed key. It differs from the original string edit-distance minimum.
+
+Start with n = 2^h − 1 even keys from 2 through 2n. Each full leaf has capacity 2^d − 1. Pick one absent odd key per selected leaf at the largest tested capacity, so all smaller capacities also receive at most one insertion per original leaf. Sorted batches are identical across policies and widths for each size and batch count. Each of 16 insertion steps creates a new fork and two children per key. Undo the batches in reverse order. There are no rotations or arbitrary deletions in this workload.
+
+- PSAC++ calls upstream batch_insert and mapreduce. The pinned Bst has no public erase operation. Our driver follows separators to the original leaf depth, joins the two children around the pivot, erases the key and writes a new leaf with the upstream tree builder. This extension only undoes isolated splits. The root remains internal throughout. Call psac_propagate once per batch and include measured collection.
+- Demanded stores a leaf or a fork in a cell with a reduction thunk. At a split the thunk starts forcing two new children. At a merge it reads the replacement leaf. Names are fresh for newly created nodes. The batch publishes changes sequentially and forces the root once.
+- std::set uses sorted hinted insertions at startup. BTreeSet collects the sorted input. Both maintain the total alongside the set and check membership changes. A set alone does not supply this aggregate.
+- Fresh edits a sorted contiguous vector and recomputes the sum over all keys. It reserves space for the planned inserts at startup. Time includes shifting elements, once per changed key, so batch ratios include this representation cost.
+
+Each process builds twice. Startup charges constructing the representation from sorted input and producing the first result. Step time includes updates and observing the new total. Timers exclude generating and decoding keys, output, final traversal and teardown. The two graph drivers verify the full in-order key sequence after all inverse merges. The runner checks every result against the closed-form initial sum plus signed deltas. All totals fit in 64 bits.
+
+At 1,048,575 initial keys we sweep eight capacities for singles and six for batches of 16. The latter stop at 4,095 because 256 isolated splits require at least 256 original leaves. Smaller sizes use 31, 127 and 511. Capacity 127 is the common plot setting. Tuned curves select the lowest median cumulative time through step 32 for each graph on the same trials. Treat this as descriptive. The tables independently select the earliest sustained lead against each language’s Fresh. A dash means no sustained lead by step 32.
+
+![Speedup](bst-speedup.png)
+![Cross-over](bst-crossover.png)
+![Leaf capacity](bst-width.png)
+![Cross-over at lowest observed totals](bst-tuned-crossover.png)
+
+Measured 29 December 2026, Intel i7-1165G7, AC performance profile, CPU 2, one Parlay worker, rustc 1.91.1 locked release, GCC 13.3.0. Rust library base 4acb4b7, PSAC++ 2bb497ff. Five repetitions of one history per case, seeded with 4008 + n + batch size. Seed 4009 shuffles policy order within each repetition. Use the pinned checkout and work directory above. From repository root run
+
+```bash
+cargo build --release --locked --example anderson_bst
+driver="$PWD/target/release/examples/anderson_bst"
+cd docs/anderson
+g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/bst.cpp -latomic -o "$work/bst"
+(cd psac && taskset -c 2 python3 -B bst.py "$driver" "$work/bst")
+python3 -B plot_bst.py > psac/bst.md
+```
+
+We repeated the entire sweep because system load varied during the [first sweep](bst-first.md) ([raw data](bst-first.csv)). The plots and main tables use the repeat. Both use the same seed and each has five trials. The first sweep’s tables can be reproduced by supplying bst-first.csv as the optional argument to plot_bst.py. Both sweeps used a shared machine. Exact width rankings can change, especially for close timings.
