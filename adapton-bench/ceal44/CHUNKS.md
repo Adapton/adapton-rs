@@ -42,3 +42,15 @@ the output length after each edit. Values are verified by symbols.py separately.
 Each event gives the edit index, filter entries and balance entries.
 Missing edits have zero entries in both functions. Predictions use symbol
 levels alone. The checker compares every predicted edit with the observed trace.
+
+## Input size
+
+Run `taskset -c 2 python3 adapton-bench/ceal44/scale.py ../scale44`.
+Use 100000, 250000, 500000 and 1000000 initial values, seed 12345, symbol
+prefixes 100–102, identical clients at K10 and Fresh/vector. Prepend 99999
+using index N+1 then N+2 without undo, sampling the filtered length or full
+sum through 512 or 2048 edits respectively. Keep the LCG prefix and symbol
+prefix fixed across sizes. The new IDs start after N, so the edit boundaries
+can vary with N. Use separate timed and verification runs in rotating order.
+The baseline is shared within each size, prefix and workload. Run the largest
+case first. Keep the symbol and size sweeps separate.
