@@ -36,7 +36,7 @@ suffix chains remain separate programs. Every process receives the same
 shuffles. Changes in block width preserve the byte positions of every cut,
 join and query boundary, including the fixed prefix endpoint.
 
-The new runner first checks both builds and all 33 observations on lists
+The timing executables come from 0845dc1. The new runner first checks both builds and all 33 observations on lists
 of 16, 64, 256 and 1,024 nodes. It compares every exit round, left and right
 neighbour, and sum between neighbours at exit against the static C++ kernel.
 It separately checks all timed answers against the Python history. A query
@@ -52,19 +52,28 @@ rust=target/release/examples/anderson_splice
 taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" scale
 (ulimit -v 9542041
  taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" large)
+taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" fixed
 ADAPTON_COUNT_LIST=1 cargo build --locked --release --example anderson_splice
 taskset -c 3 python3 -B "$p/list_scale.py" "$rust" "$out/splice" work
 cargo build --locked --release --example anderson_splice
 ```
 
 The scale sweep uses five shuffled trials at each point on CPU 2. The large
-extension also uses CPU 2 and a process address-space limit in KiB. All
-studies keep the payload at 1 MiB. Only the prefix and 1,024-range cases
+extension also uses CPU 2 and a process address-space limit in KiB. Both
+scale and large keep the payload at 1 MiB. Only the prefix and 1,024-range cases
 continue beyond 65,536 nodes. We stop timing the recursive chains there
 because their depth grows with list length. We omit PSAC++ at 1,048,576
 nodes. Its 177 rows of 48-byte node records and 128-byte occupancy records
 per 30 nodes would require about 9 GiB before trace allocation. These
 limits are experimental choices. They do not establish engine limits.
+
+The fixed sweep holds each node at 16 bytes. It grows the document through
+16, 64 and 256 KiB and shares the 1 MiB endpoint with scale. This invokes
+the existing generator at each size. The number of cuts, joins and demands
+stays fixed, while the generator chooses new positions on the 4 KiB grid.
+The fixed sweep and large extension use the same binaries as scale. On this
+host the first trial set ran with the same settings described above except
+that the work build also ran on CPU 3 for part of the scale sweep.
 
 The work build records a single deterministic replay on CPU 3. It counts
 calls to the prefix or suffix thunk body and to the contraction transition

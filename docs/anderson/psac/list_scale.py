@@ -61,6 +61,9 @@ if __name__ == '__main__':
         sys.exit()
     if kind == 'scale':
         jobs = [(n,q) for n in (1024,4096,16384,65536) for q in (0,1,16,64,256,1024)]
+    elif kind == 'fixed':
+        # The last point, 65,536 nodes of 16 bytes, is already in scale.
+        jobs = [(n,q) for n in (1024,4096,16384) for q in (0,1024)]
     elif kind == 'large':
         jobs = [(n,q) for n in (262144,1048576) for q in (0,1024)]
     else:
@@ -70,7 +73,8 @@ if __name__ == '__main__':
         write(['nodes','queries','trial','mode','run','step','answer','ns'])
         for n, q in jobs:
             print(n, q, flush=True)
-            script, expected = history(n, 1048576//n, q)
+            width = 16 if kind == 'fixed' else 1048576//n
+            script, expected = history(n, width, q)
             extra = ['--ranges'] if q else []
             modes = [('seq',cpp), ('rounds',rust)]
             if n <= 262144:
