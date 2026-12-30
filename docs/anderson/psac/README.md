@@ -1,6 +1,6 @@
 # One worker, two runtimes
 
-The raw mode `direct` is scoped by port. For `rs` it means Demand driven (DD), labeled Demanded. For `cpp` it means PSAC++ publishes every write and propagates once per batch.
+The raw mode `direct` belongs to our driver. Interpret it with the port column. For `rs` it means Demand driven (DD), labeled Demanded. For `cpp` our client calls `psac_write` for each assignment to a block, then `psac_propagate` once per batch. PSAC++ calls this [change propagation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/README.md). The buffered editor is also our client code.
 
 [Tables and ranges](results.md) · [Raw trials](samples.csv) · [C++](blocks.cpp) · [Rust](../../../examples/anderson_blocks.rs) · [Runner](run.py)
 
@@ -11,8 +11,8 @@ Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/defau
 A new PSAC++ client mirrors the [Adapton block benchmark](../blocks/README.md). These are the two adapted reductions. The original C++ list benchmark shuffles linked pieces and the BST benchmark inserts keys. Here both clients have a fixed balanced tree, 1,024 bytes per block and a 30-bit base-257 ordered fingerprint. List toggles membership using byte 255. Filter replaces x with 250 − x and retains bytes below 125. The first two single edits touch positions 3 and 7,922 modulo n. Batch histories start there and write 256 consecutive or uniformly spaced positions per demand. Width stays fixed. Input sizes are binary multiples through 1,048,576 elements.
 
 - Fresh scans the updated flat array in each language.
-- PSAC++ direct and Demanded publish a block per write. PSAC++ calls psac_propagate once. Adapton forces the root once. Region uses a fixed Standing graph and one terminal demand.
-- PSAC++ buffered API is our C++ editor matching the Standing block API. Both own an extra copy of the input, validate a batch, track blocks in first-touch order and publish one complete snapshot per touched block. The separate buffered rows implement this by hand without the extra copy or validation. The C++ editor is local benchmark code.
+- The PSAC++ client and Adapton’s Demanded policy publish a block per write. PSAC++ calls psac_propagate once. Adapton forces the root once. Region uses a fixed Standing graph and one terminal demand.
+- PSAC++ + buffer uses our C++ editor matching the Standing block API. Both own an extra copy of the input, validate a batch, track blocks in first-touch order and publish one complete snapshot per touched block. The separate buffered rows implement this by hand without the extra copy or validation. The C++ editor is local benchmark code.
 - Scripts prepare assignments outside timing. Each run builds its own graph and demands the first answer, then measures 16 batches and their inverses. We include writes, publication, propagation and reading the output. We separately time PSAC++ garbage collection after each repair and add that elapsed time to the primary results. The raw ns field excludes it. Rust has no separate collector call. Parsing, worker initialization, process launch, resetting the editor session between runs, final graph teardown, printing and oracle checks are outside timing.
 
 ![Speedup](speedup.png)

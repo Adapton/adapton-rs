@@ -9,7 +9,7 @@ from chart import ink,teal,orange,grid,parts,label,path,dot,save
 cases = ['List contraction','BST filter']
 sizes = [4096,16384,65536,262144,1048576]
 lines = [('cpp','direct'),('rs','direct'),('rs','region'),('cpp','adapter'),('rs','adapter')]
-legend = ['PSAC++','Demanded','Region','PSAC++ buffered API','Standing block API']
+legend = ['PSAC++','Demanded','Region','PSAC++ + buffer','Standing block API']
 colors = ['#7546a2',orange,'#437ca9','#c62263',teal]
 samples=defaultdict(list)
 controls=defaultdict(list)
@@ -55,7 +55,7 @@ for c in cases:
             k=c,n,l
             for p in [('cpp','fresh'),('rs','fresh')]+lines+[('cpp','buffered'),('rs','buffered')]:
                 r=ratios(k,p)
-                print(f'| {n:,} | {p[0]} | {"Demanded" if p==("rs","direct") else p[1]} | {curve(k,p,0)[0]:.4f} | {curve(k,p,1)[0]:.4f} | {cross(k,p,0)} | {cross(k,p,1)} | {median(repairs(k,p,0))/32000:.3f} | {median(repairs(k,p))/32000:.3f} | {median(repairs(k,p,1,True))/32000:.3f} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {curve(k,p,1)[16]:.4f} |')
+                print(f'| {n:,} | {p[0]} | {"Demanded" if p==("rs","direct") else "per write" if p==("cpp","direct") else p[1]} | {curve(k,p,0)[0]:.4f} | {curve(k,p,1)[0]:.4f} | {cross(k,p,0)} | {cross(k,p,1)} | {median(repairs(k,p,0))/32000:.3f} | {median(repairs(k,p))/32000:.3f} | {median(repairs(k,p,1,True))/32000:.3f} | {median(r):.2f}× [{min(r):.2f}, {max(r):.2f}] | {curve(k,p,1)[16]:.4f} |')
         if c!=cases[-1] or l!='spread':
             print()
 
