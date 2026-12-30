@@ -165,3 +165,26 @@ g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/ps
 (cd psac && taskset -c 2 python3 -B splice.py "$driver" "$work/splice")
 python3 -B plot_splice.py > psac/splice.md
 ```
+
+## Ranges after a shuffle
+
+[Both builds](ranges.md) · [Raw times](ranges.csv) · [Runner](splice.py) · [PSAC++ driver](splice.cpp) · [Demanded driver](../../../examples/anderson_splice.rs)
+
+Use the cut-and-splice build commands above on this revision. From docs/anderson run
+
+```bash
+(cd psac && taskset -c 2 python3 -B splice.py "$driver" "$work/splice" --ranges)
+python3 -B plot_ranges.py > psac/ranges.md
+```
+
+At 1 MiB, reuse the original 16 shuffles and their inverses. After each shuffle and at startup, choose pairs of distinct 4 KiB boundaries uniformly with replacement across queries. Supply inclusive node IDs in current list order. Each count takes a prefix of the same query stream per step (seed 4006 plus step). Thus widths and policies see the same bytes, with independently selected ranges across steps. The runner checks every individual answer against an array oracle before recording the sum of answers for that step.
+
+PSAC++ calls DynamicSequence::query on each range after one update per edit. Demanded uses one thunk per node for the suffix sum starting there. Subtract the suffix after the last requested node from the suffix at the first. The terminal suffix is zero. Fresh scans bytes. Walk adds cached node weights. Index traverses the edited list once to rebuild inclusive prefix sums by node ID, then subtracts two prefix sums and adds back the starting weight. Index and walk are specialized update/query controls. Index charges for its temporary table inside the timer.
+
+Every timed step returns a vector of answers. Query generation, decoding, reserving the answer buffer, output and validation are outside. Startup includes computing any cached weights, graph construction and the initial query set. Later steps include link changes, propagation or rebuilding, all queries and measured PSAC++ collection. As before, build two independent graphs per process. Use one worker, CPU 2, AC performance profile on the i7-1165G7, rustc 1.91.1 release and GCC 13.3.0, same upstream commit and build flags as above. Measured 29 December 2026 with library base 3fdb277. Five trials shuffle policy order with seed 4007. They repeat the same history. This study varies query count at fixed input size.
+
+![Step time](ranges-time.png)
+
+![Speedup](ranges-speedup.png)
+
+![Cross-over](ranges-crossover.png)

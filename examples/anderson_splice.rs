@@ -9,11 +9,12 @@ fn prefix((value, next, end): &(u32, Link, bool)) -> u32 {
     if *end {
         *value
     } else {
-        value + force(&get(next).unwrap())
+        value + get(next).as_ref().map_or(0, force)
     }
 }
 fn main() {
     let mode = std::env::args().nth(1).unwrap();
+    let ranges = std::env::args().nth(2).as_deref() == Some("--ranges");
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).unwrap();
     let mut fields = text.split_whitespace().map(|x| x.parse::<usize>().unwrap());
@@ -34,6 +35,14 @@ fn main() {
             let edits: Vec<_> = (0..fields.next().unwrap())
                 .map(|_| (fields.next().unwrap(), fields.next().unwrap()))
                 .collect();
+            let queries = if ranges {
+                (0..fields.next().unwrap())
+                    .map(|_| (fields.next().unwrap(), fields.next().unwrap()))
+                    .collect::<Vec<_>>()
+            } else {
+                vec![(head, target)]
+            };
+            let mut answers = Vec::with_capacity(queries.len());
             let t = Instant::now();
             if step == 0 {
                 if mode != "fresh" {
@@ -50,7 +59,7 @@ fn main() {
                             thunk(
                                 Symbol::nat((base + n + i) as u64),
                                 prefix,
-                                (v, links[i].clone(), i == target),
+                                (v, links[i].clone(), !ranges && i == target),
                             )
                         })
                         .collect();
@@ -61,34 +70,62 @@ fn main() {
                     next = (1..=n).collect();
                 }
             }
-            let answer = if mode == "dd" {
+            if mode == "dd" {
                 for &(i, j) in &edits {
                     put(&links[i], nodes.get(j).cloned());
                 }
-                force(&nodes[head])
+                for &(start, end) in &queries {
+                    let total = force(&nodes[start]);
+                    let rest = if ranges {
+                        get(&links[end]).as_ref().map_or(0, force)
+                    } else {
+                        0
+                    };
+                    answers.push(total - rest);
+                }
             } else {
                 for &(i, j) in &edits {
                     next[i] = j;
                 }
-                let mut i = head;
-                let mut a = 0;
-                loop {
-                    a += if mode == "fresh" {
-                        sum(&bytes[i * width..(i + 1) * width])
-                    } else {
-                        sums[i]
-                    };
-                    if i == target {
-                        break;
+                let mut index = Vec::new();
+                if mode == "index" {
+                    index.resize(n, 0);
+                    let mut i = head;
+                    let mut total = 0;
+                    while i < n {
+                        total += sums[i];
+                        index[i] = total;
+                        i = next[i];
                     }
-                    i = next[i];
                 }
-                a
-            };
-            times.push((answer, t.elapsed().as_nanos()));
+                for &(start, end) in &queries {
+                    if mode == "index" {
+                        answers.push(index[end] + sums[start] - index[start]);
+                        continue;
+                    }
+                    let mut i = start;
+                    let mut a = 0;
+                    loop {
+                        a += if mode == "fresh" {
+                            sum(&bytes[i * width..(i + 1) * width])
+                        } else {
+                            sums[i]
+                        };
+                        if i == end {
+                            break;
+                        }
+                        i = next[i];
+                    }
+                    answers.push(a);
+                }
+            }
+            times.push((answers, t.elapsed().as_nanos()));
         }
         for (a, t) in times {
-            println!("{a} {t}");
+            for v in a {
+                print!("{v} ");
+            }
+            println!("{t}");
         }
     }
 }

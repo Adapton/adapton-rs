@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-def history(n, width):
+def history(n, width, count=0):
     stride = 4096//width
     rng = random.Random(4004 + n//stride)
     order = list(range(n))
@@ -34,29 +34,45 @@ def history(n, width):
         script.extend([order[0], len(edits)])
         for pair in edits:
             script.extend(pair)
-        expected.append(sum(weights[j] for j in order[:order.index(n//2-1)+1]))
+        if count:
+            from itertools import accumulate
+            prefix = list(accumulate((weights[i] for i in order), initial=0))
+            queries = random.Random(4006 + len(expected))
+            script.append(count)
+            values = []
+            for _ in range(count):
+                a, b = sorted(queries.sample(range(n//stride+1), 2))
+                a, b = a*stride, b*stride
+                script.extend([order[a], order[b-1]])
+                values.append(prefix[b]-prefix[a])
+            expected.append(values)
+        else:
+            expected.append([sum(weights[j] for j in order[:order.index(n//2-1)+1])])
         old = order
     return ' '.join(map(str, [n,width]+script*2)), expected*2
 
 
 os.environ['PARLAY_NUM_THREADS'] = '1'
-rng = random.Random(4005)
-with open('splice.csv', 'w') as out:
+ranges = '--ranges' in sys.argv[3:]
+rng = random.Random(4007 if ranges else 4005)
+with open('ranges.csv' if ranges else 'splice.csv', 'w') as out:
     write = csv.writer(out, lineterminator='\n').writerow
-    write(['bytes', 'width', 'trial', 'port', 'mode', 'run', 'step', 'answer', 'ns'])
-    for size in [16384, 65536, 262144, 1048576]:
+    write((['queries'] if ranges else []) + ['bytes', 'width', 'trial', 'port', 'mode', 'run', 'step', 'answer', 'ns'])
+    for size, count in ([(1048576, q) for q in [1, 16, 64, 256, 1024]] if ranges else [(n, 0) for n in [16384, 65536, 262144, 1048576]]):
         for width in [1024, 4096]:
-            print(size, width, flush=True)
-            script, expected = history(size//width, width)
+            print(size, width, count, flush=True)
+            script, expected = history(size//width, width, count)
             for trial in range(5):
                 jobs = [(p, m) for p in ['rs', 'cpp']
                         for m in ['fresh', 'walk', 'dd' if p == 'rs' else 'psac']]
+                if ranges:
+                    jobs.extend([('cpp','index'), ('rs','index')])
                 rng.shuffle(jobs)
                 for port, mode in jobs:
                     binary = sys.argv[1 if port == 'rs' else 2]
-                    result = subprocess.check_output([binary, mode], text=True,
+                    result = subprocess.check_output([binary, mode] + (["--ranges"] if ranges else []), text=True,
                                                      input=script, timeout=30)
                     for step, (line, want) in enumerate(zip(result.splitlines(), expected, strict=True)):
-                        got, ns = map(int, line.split())
+                        *got, ns = map(int, line.split())
                         assert got == want, (port, mode, step, got, want)
-                        write([size, width, trial, port, mode, step//33, step%33, got, ns])
+                        write(([count] if ranges else []) + [size, width, trial, port, mode, step//33, step%33, sum(got), ns])

@@ -5,7 +5,8 @@
 #include <numeric>
 #include <psac/examples/listcontraction.hpp>
 int main(int argc,char**argv){
-  if(argc!=2 || parlay::num_workers()!=1) return 1;
+  const bool ranges=argc==3 && std::string(argv[2])=="--ranges";
+  if((argc!=2 && !ranges) || parlay::num_workers()!=1) return 1;
   std::string mode=argv[1];
   int n,w;
   std::cin>>n>>w;
@@ -15,7 +16,7 @@ int main(int argc,char**argv){
     std::vector<int> sums,next;
     std::unique_ptr<DynamicSequence> seq;
     using Clock=std::chrono::steady_clock;
-    std::vector<std::pair<int,long long>> out;
+    std::vector<std::pair<std::vector<int>,long long>> out;
     auto sum=[&](int i){return std::accumulate(bytes.begin()+i*w,bytes.begin()+(i+1)*w,0);};
     for(int step=0;step<=32;step++){
       int head,k;
@@ -29,6 +30,12 @@ int main(int argc,char**argv){
         if(j==n) cuts.push_back(i);
         else joins.emplace_back(i,j);
       }
+      int q=1;
+      if(ranges) std::cin>>q;
+      std::vector<std::pair<int,int>> queries(q,{head,n/2-1});
+      if(ranges) for(auto& [a,b]:queries) std::cin>>a>>b;
+      std::vector<int> answers;
+      answers.reserve(q);
       auto t=Clock::now();
       if(!step){
         if(mode!="fresh") for(int i=0;i<n;i++) sums.push_back(sum(i));
@@ -42,24 +49,40 @@ int main(int argc,char**argv){
           std::iota(next.begin(),next.end(),1);
         }
       }
-      int answer=0;
       if(seq){
         if(step){
           seq->batch_split(cuts);
           seq->batch_join(joins);
           seq->update();
         }
-        answer=seq->query(head,n/2-1);
+        for(auto [a,b]:queries) answers.push_back(seq->query(a,b));
         psac::GarbageCollector::run();
       }else{
         for(auto [i,j]:edits) next[i]=j;
-        for(int i=head;;i=next[i]){
-          answer+=mode=="fresh"?sum(i):sums[i];
-          if(i==n/2-1) break;
+        std::vector<int> index;
+        if(mode=="index"){
+          index.resize(n);
+          int total=0;
+          for(int i=head;i<n;i=next[i]) index[i]=(total+=sums[i]);
+        }
+        for(auto [a,b]:queries){
+          if(mode=="index"){
+            answers.push_back(index[b]+sums[a]-index[a]);
+            continue;
+          }
+          int answer=0;
+          for(int i=a;;i=next[i]){
+            answer+=mode=="fresh"?sum(i):sums[i];
+            if(i==b) break;
+          }
+          answers.push_back(answer);
         }
       }
-      out.emplace_back(answer,std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count());
+      out.emplace_back(std::move(answers),std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count());
     }
-    for(auto [a,t]:out) std::cout<<a<<" "<<t<<"\n";
+    for(auto& [a,t]:out){
+      for(int v:a) std::cout<<v<<" ";
+      std::cout<<t<<"\n";
+    }
   }
 }
