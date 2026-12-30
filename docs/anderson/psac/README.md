@@ -141,3 +141,27 @@ Each curve uses its own language’s Fresh scan. Compare absolute repair times a
 ![Batch repair](inline-batches.png)
 
 At 1M the Standing block API beats the C++ editor in all five clustered trials for each workload. With spread writes PSAC++ wins all five list trials and Standing wins all five filter trials. These are fixed reductions and repeated timings of one history per cell.
+
+## Cut and splice
+
+[Measurements](splice.md) · [Raw rows](splice.csv) · [Generator](splice.py) · [C++ driver](splice.cpp) · [Demanded](../../../examples/anderson_splice.rs)
+
+We use the [upstream DynamicSequence](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/listcontraction.hpp) and adapt its [shuffle of pieces](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_listcontraction.cpp#L231-L278). Three cuts break all three adjacencies between four pieces. Rejoin in shuffled order and query the inclusive prefix from the new head through the node ending at the original midpoint. Repeat 16 times, then undo in reverse order. Cuts fall on 4 KiB boundaries so both widths move identical bytes. The oracle reorders an array of original node IDs and sums their weights. Each size has one history. Five trials vary timing and policy order.
+
+The unit of input size is bytes. At 1 MiB there are 1,024 or 256 nodes. Every node contains an immutable sequence of bytes. Fresh follows successor links and sums the prefix bytes. Walk maintains successor links and scans cached node sums. Demanded stores a successor thunk in each link cell and forces the chain to a fixed endpoint. Moving a piece rewires which thunk gets forced. No Standing graph is assumed. PSAC++ maintains a general range-sum structure via batch_split, batch_join and update, then calls query. The benchmark supplies the new head and changed links to everyone. This compares costs for one observation, with different supported query sets.
+
+Startup includes building links or contraction, computing cached sums where applicable, and answering the first query. Edits include publishing links, repair, query and PSAC++ collection. Input generation, decoding, process launch and teardown are outside. Each process builds twice with distinct graphs. The second build can reuse allocator state. The constructor initializes randomness before we overwrite its coins with seed 4004. We did not isolate the first-use costs here.
+
+![Speedup](splice-speedup.png)
+![Cross-over](splice-crossover.png)
+
+Reproduce from repo root with the pinned checkout and work directory above. Measured 29 December 2026 on AC performance profile, CPU 2, Intel i7-1165G7, rustc 1.91.1 locked release, GCC 13.3.0. Library base 9553a30. One Parlay worker, seed 4005 for policy order.
+
+```bash
+cargo build --release --locked --example anderson_splice
+driver="$PWD/target/release/examples/anderson_splice"
+cd docs/anderson
+g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/splice.cpp -latomic -o "$work/splice"
+(cd psac && taskset -c 2 python3 -B splice.py "$driver" "$work/splice")
+python3 -B plot_splice.py > psac/splice.md
+```
