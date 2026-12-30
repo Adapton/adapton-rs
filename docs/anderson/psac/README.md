@@ -256,3 +256,36 @@ g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/ps
 (cd psac && taskset -c 2 python3 -B roots.py "$driver" --controls)
 python3 -B plot_roots.py > psac/roots.md
 ```
+
+## Unequal-depth rake and compress
+
+[32 swaps and work counts](rake.md) · [256 swaps](rake-long.md) · [Short trials](rake.csv) · [Long trials](rake-long.csv) · [Counts](rake-work.csv) · [Rust](../../../examples/anderson_rake.rs) · [C++](roots.cpp) · [Oracle](rake.py)
+
+The [PSAC++ implementation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/treecontraction.hpp#L378-L420) associated with Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) supplies the transition rule. Both drivers use the same 31-bit mask each round. Parity of the masked vertex ID determines its coin. A non-root leaf rakes into its parent. A root with no children finishes. A unary non-root vertex compresses when its child has children, the vertex flips heads and its parent flips tails. Surviving neighbors bypass it in the next round.
+
+The Rust kernel derives each next vertex from the previous round’s neighborhood. Demanded names the computation by vertex and round. A second memoized result records the round and parent when that vertex leaves. A root query follows those recorded parents. The flat Rust rebuild runs the same transition on every live vertex, keeps a dense list of survivors and records the exits for the same lookup. PSAC++ propagates over the forest and calls find_rep. Rust and C++ walks follow parent links directly. The Rust walk uses the shared parent and child representation. The C++ walk keeps just parents.
+
+Start with eight combs or eight binary heaps. Choose two designated tips from distinct components. Select ancestors at different nonzero depths on their paths, allowing the tips themselves. Exchange parents with two cuts and two links. The components can change height and size. Each block performs 16 swaps, then their inverses. The long sweep extends the first block with seven further blocks using the continuing random stream. Queries name the eight tips or those tips plus 248 fixed additional vertices. Each swap must exchange exactly two designated tips’ roots. The generator checks complete forest coverage, binary degree and final restoration. The supported edit history consists of paired swaps within rooted binary forests. There is no public general link-cut interface in this example.
+
+Every returned root is checked against a traversal from all eight roots before recording a weighted sum. The separate audit at 512, 2,048 and 4,096 vertices demands all exits at startup and after every swap. For each of the 439,296 vertex observations it compares both Rust implementations with the PSAC++ removal round D and parent at D. These extra demands are excluded from timings. The work build counts calls to the Rust transition on a live vertex. It excludes memo hits, graph maintenance, absent states and root lookup. Work figures are counts, not time estimates.
+
+![Speedup against the same Rust rebuild](rake-speedup.png)
+![Speedup against parent walks](rake-walk-speedup.png)
+![Cross-over](rake-crossover.png)
+![Cross-over through 256 swaps](rake-long-crossover.png)
+
+Measured 30 December 2026, Intel i7-1165G7 CPU 2, AC performance profile, one Parlay worker, GCC 13.3.0 and rustc 1.91.1 locked release. Library base bdfea9b, PSAC++ 2bb497ff. Five shuffled trials repeat the same history per case. Seeds 4015, 4016 and 4017 plus vertex count select edits, extra queries and masks. Seeds 4018 and 4019 shuffle short and long execution order. Host load varied. Compare policies within each sweep. Startup includes representation construction and initial queries. Each step includes publishing changed edges, propagation, queries and measured PSAC++ collection. Exclude input generation, decoding, output, checking and teardown. Each process builds once. From repo root with the pinned checkout above run
+
+```bash
+cargo build --release --locked --example anderson_rake
+driver="$PWD/target/release/examples/anderson_rake"
+ADAPTON_COUNT_ROUNDS=1 cargo build --release --locked --example anderson_rake --target-dir "$work/count"
+cd docs/anderson
+g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/roots.cpp -latomic -o "$work/rake"
+(cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake" --audit)
+(cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake")
+(cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake" --long)
+(cd psac && taskset -c 2 python3 -B rake.py "$work/count/release/examples/anderson_rake" --work)
+python3 -B plot_rake.py > psac/rake.md
+python3 -B plot_rake.py --long > psac/rake-long.md
+```

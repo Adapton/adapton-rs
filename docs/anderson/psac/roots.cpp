@@ -3,15 +3,23 @@
 #include <psac/examples/treecontraction.hpp>
 
 int main(int argc,char** argv){
-  if(argc!=2 || parlay::num_workers()!=1) return 1;
+  if((argc!=2 && argc!=3) || parlay::num_workers()!=1) return 1;
   const bool contract=std::string(argv[1])=="psac";
   int n,q;
   std::cin>>n>>q;
   std::vector<int> initial(n),queries(q),parent;
   for(auto& p:initial) std::cin>>p;
   for(auto& v:queries) std::cin>>v;
+  const bool matched=argc==3;
+  const bool audit=matched && std::string(argv[2])=="audit";
+  std::vector<int> masks;
+  if(matched){
+    masks.resize(4*log2(n)+16);
+    for(auto& m:masks) std::cin>>m;
+  }
   std::unique_ptr<DynamicTree<2>> tree;
-  for(int step=0;step<=32;step++){
+  const int steps=matched && std::string(argv[2])=="long" ? 256 : 32;
+  for(int step=0;step<=steps;step++){
     std::vector<std::pair<int,int>> cuts;
     std::vector<std::pair<int,std::vector<int>>> links;
     if(step) for(int i=0;i<2;i++){
@@ -30,6 +38,7 @@ int main(int argc,char** argv){
         tree=std::make_unique<DynamicTree<2>>(n,adj);
         std::mt19937 gen(4010);
         for(auto& x:tree->randomness) x=gen()>>1;
+        if(matched) tree->randomness=masks;
         tree->go();
       }else{
         tree->batch_cut(cuts);
@@ -48,6 +57,10 @@ int main(int argc,char** argv){
     }
     auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-t).count();
     for(int v:answers) std::cout<<v<<" ";
+    if(audit) for(int v=0;v<n;v++){
+      int r=tree->D[v];
+      std::cout<<r<<" "<<tree->getP(r,v)<<" ";
+    }
     std::cout<<ns<<"\n";
   }
 }
