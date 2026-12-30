@@ -54,3 +54,27 @@ prefix fixed across sizes. The new IDs start after N, so the edit boundaries
 can vary with N. Use separate timed and verification runs in rotating order.
 The baseline is shared within each size, prefix and workload. Run the largest
 case first. Keep the symbol and size sweeps separate.
+
+## Demanded and Standing
+
+After applying modes.patch rebuild filter44 as above. From adapton-rs run
+
+    taskset -c 2 python3 adapton-bench/ceal44/modes.py ../modes44
+
+Keep seed 12345 and prefixes 100–102. Repeat the size workloads at K10
+and include K4 and K7 at 100000 inputs. The same editor, publishing cell,
+answer thunk and reduction serve both modes. The input name changes on
+each prepend (N+1, N+2, ...). A persistent cell holds the current tree,
+including replacement roots. Both modes pay for the editor and tree conversion
+before publishing. Demanded forces the answer. Standing registers it once
+with Group.observe during startup, stabilizes after each edit and reads
+Group.value. Registration forces immediately. Group.value forces again.
+The physical publication boundary differs from the direct memo calls in
+the size experiment, so rerun both clients. Each edit has one observation.
+
+Take one Fresh/vector baseline for every size, prefix and workload. Run
+each mode pair twice, reversing the order, then verify both in separate
+processes and count thunk bodies and signals separately at 100000 inputs.
+Keep the two runs for each prefix together when computing paired ratios.
+Verify every ordered result and sum. A driver with no API option still
+uses the original memo call. Registration teardown is outside timing.

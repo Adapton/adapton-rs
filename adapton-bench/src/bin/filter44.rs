@@ -1,5 +1,5 @@
 //! Report 044. Single-element and chunked mrope editor after Rainey and Hammer.
-//! filter44 N edits seed fresh|m4|m7|m10|mrope|level|k4|k7|k10 timing|verify|counts filter|sum
+//! filter44 N edits seed fresh|m4|m7|m10|mrope|level|k4|k7|k10 timing|verify|counts filter|sum [direct|demanded|standing]
 use adapton_rs::{
     cell, get,
     level_tree::{self, LevelTree, Tree},
@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "filter44/editor.rs"]
 mod editor;
+#[path = "filter44/observation.rs"]
+mod observation;
 use editor::*;
 type Chunk = Rc<Vec<(Symbol, i64)>>;
 #[derive(Clone, Debug)]
@@ -176,6 +178,11 @@ fn main() {
     let edits: usize = args[2].parse().unwrap();
     let mut seed: u64 = args[3].parse().unwrap();
     let mode = args[4].as_str();
+    let api = args.get(7).map_or("direct", String::as_str);
+    assert!(matches!(api, "direct" | "demanded" | "standing"));
+    assert!(api == "direct" || matches!(mode, "m4" | "m7" | "m10" | "k4" | "k7" | "k10"));
+    let mut sums = None;
+    let mut filters = None;
     let verify = args[5] == "verify";
     let counts = args[5] == "counts";
     let reduce = args[6] == "sum";
@@ -240,9 +247,16 @@ fn main() {
                 let root = t.tree.clone();
                 chunk_rope = Some(t);
                 if reduce {
-                    memo(Symbol::text("sum"), sum, root)
+                    observation::read(&mut sums, api, root, sum, observation::sum_root, "sum")
                 } else {
-                    out = memo(Symbol::text("filter"), rope_blocked, root);
+                    out = observation::read(
+                        &mut filters,
+                        api,
+                        root,
+                        rope_blocked,
+                        observation::rope_root,
+                        "filter",
+                    );
                     out.len() as i64
                 }
             }
@@ -289,9 +303,16 @@ fn main() {
                 }
                 let root = level_tree::from_list(&get(h)).unwrap();
                 if reduce {
-                    memo(Symbol::text("sum"), sum, root)
+                    observation::read(&mut sums, api, root, sum, observation::sum_root, "sum")
                 } else {
-                    out = memo(Symbol::text("filter"), blocked, root);
+                    out = observation::read(
+                        &mut filters,
+                        api,
+                        root,
+                        blocked,
+                        observation::level_root,
+                        "filter",
+                    );
                     out.len() as i64
                 }
             }
