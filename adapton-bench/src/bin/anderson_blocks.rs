@@ -1,4 +1,22 @@
-//! Chunked sequence and shading kernels. See docs/anderson/blocks.
+//! How often should an editor publish changed bytes and refresh its answers?
+//!
+//! List and Filter reduce surviving bytes to an ordered fingerprint. Shading
+//! combines pixel contributions. A material change can leave most pixel blocks
+//! alone, while every block reads the same light. The batch modes vary write
+//! locality and which results the reader requests, from a shared preview to
+//! a window over independent documents.
+//!
+//! Demanded uses [cells](adapton_rs::Cell) and [thunks](adapton_rs::Thunk).
+//! A [Group](adapton_rs::standing::Group) keeps ordinary observations registered.
+//! A [Region] fixes the graph in advance.
+//! [ByteBlocks](adapton_rs::standing::region::ByteBlocks) validates an ordered
+//! batch and publishes one snapshot per touched block. Trace mode records the
+//! publication and stabilization events. Fresh scans the requested bytes.
+//!
+//! Compare the [gate interpreter](../anderson_suite/index.html) for finer
+//! dependencies and [single edits](../anderson/index.html) for a simpler client.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     io::{self, Read},

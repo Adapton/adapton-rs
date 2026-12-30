@@ -1,4 +1,17 @@
-//! Dynamic comb forest. Protocol and naming policies in docs/anderson/forest.
+//! Can a subtotal follow a piece of a comb into another tree?
+//!
+//! Two cuts and two links exchange suffixes. After the exchange, the reader
+//! asks for spine weight, component weight and the weight below a landmark
+//! that follows its vertex. Asking about one root or all roots changes how
+//! many of the moved pieces the computation must visit.
+//!
+//! The driver reads successor cells by [name](adapton_rs::cell_at) and uses
+//! [memo] to save summaries. The naming policy decides
+//! whether a new traversal can find them again. A scan follows the edited links.
+//! Compare [fixed combs](../anderson_comb/index.html) for weight edits and
+//! [ordered forests](../anderson_trees/index.html) for arbitrary branch shapes.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     io::{self, Read},

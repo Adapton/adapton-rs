@@ -2,7 +2,7 @@
 
 The raw mode `direct` belongs to our driver. Interpret it with the port column. For `rs` it means Demand driven (DD), labeled Demanded. For `cpp` our client calls `psac_write` for each assignment to a block, then `psac_propagate` once per batch. PSAC++ calls this [change propagation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/README.md). The buffered editor is also our client code.
 
-[Tables and ranges](results.md) · [Raw trials](samples.csv) · [C++](blocks.cpp) · [Rust](../../../examples/anderson_blocks.rs) · [Runner](run.py)
+[Tables and ranges](results.md) · [Raw trials](samples.csv) · [C++](blocks.cpp) · [Rust](../../../adapton-bench/src/bin/anderson_blocks.rs) · [Runner](run.py)
 
 Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf), §10.6, points to [PSAC++](https://github.com/cmuparlay/psac/tree/2bb497ff29c227867228d4bedc7864af0fe06f52). We run the [bundled scheduler](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/parlay/scheduler.h#L232-L245) with PARLAY_NUM_THREADS=1. The executable checks the worker count and Linux thread count. It retains psac_par. Its [PNode](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/types.hpp#L491-L502) skips clean branches during change propagation.
 
@@ -41,8 +41,8 @@ From the repository root, with the parent study’s plot dependencies and an unu
 work=$(mktemp -d)
 git clone https://github.com/cmuparlay/psac.git "$work/psac"
 git -C "$work/psac" checkout 2bb497ff29c227867228d4bedc7864af0fe06f52
-cargo build --release --locked --example anderson_blocks
-driver="$PWD/target/release/examples/anderson_blocks"
+cargo build --release --locked -p adapton-bench --bin anderson_blocks
+driver="$PWD/target/release/anderson_blocks"
 cd docs/anderson
 g++ -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/blocks.cpp -latomic -o "$work/blocks"
 g++ -DCHECK_WORK -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/blocks.cpp -latomic -o "$work/check"
@@ -144,7 +144,7 @@ At 1M the Standing block API beats the C++ editor in all five clustered trials f
 
 ## Cut and splice
 
-[Measurements](splice.md) · [Raw rows](splice.csv) · [Generator](splice.py) · [C++ driver](splice.cpp) · [Demanded](../../../examples/anderson_splice.rs)
+[Measurements](splice.md) · [Raw rows](splice.csv) · [Generator](splice.py) · [C++ driver](splice.cpp) · [Demanded](../../../adapton-bench/src/bin/anderson_splice.rs)
 
 We use the [upstream DynamicSequence](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/listcontraction.hpp) and adapt its [shuffle of pieces](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_listcontraction.cpp#L231-L278). Three cuts break all three adjacencies between four pieces. Rejoin in shuffled order and query the inclusive prefix from the new head through the node ending at the original midpoint. Repeat 16 times, then undo in reverse order. Cuts fall on 4 KiB boundaries so both widths move identical bytes. The oracle reorders an array of original node IDs and sums their weights. Each size has one history. Five trials vary timing and policy order.
 
@@ -158,8 +158,8 @@ Startup includes building links or contraction, computing cached sums where appl
 Reproduce from repo root with the pinned checkout and work directory above. Measured 29 December 2026 on AC performance profile, CPU 2, Intel i7-1165G7, rustc 1.91.1 locked release, GCC 13.3.0. Library base 9553a30. One Parlay worker, seed 4005 for policy order.
 
 ```bash
-cargo build --release --locked --example anderson_splice
-driver="$PWD/target/release/examples/anderson_splice"
+cargo build --release --locked -p adapton-bench --bin anderson_splice
+driver="$PWD/target/release/anderson_splice"
 cd docs/anderson
 g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/splice.cpp -latomic -o "$work/splice"
 (cd psac && taskset -c 2 python3 -B splice.py "$driver" "$work/splice")
@@ -168,7 +168,7 @@ python3 -B plot_splice.py > psac/splice.md
 
 ## Ranges after a shuffle
 
-[Both builds](ranges.md) · [Raw times](ranges.csv) · [Runner](splice.py) · [PSAC++ driver](splice.cpp) · [Demanded driver](../../../examples/anderson_splice.rs)
+[Both builds](ranges.md) · [Raw times](ranges.csv) · [Runner](splice.py) · [PSAC++ driver](splice.cpp) · [Demanded driver](../../../adapton-bench/src/bin/anderson_splice.rs)
 
 Use the cut-and-splice build commands above on this revision. From docs/anderson run
 
@@ -191,7 +191,7 @@ Every timed step returns a vector of answers. Query generation, decoding, reserv
 
 ## BST splits and inverse merges
 
-[Trials](bst.csv) · [Tables and capacity choices](bst.md) · [Runner](bst.py) · [C++](bst.cpp) · [Rust](../../../examples/anderson_bst.rs)
+[Trials](bst.csv) · [Tables and capacity choices](bst.md) · [Runner](bst.py) · [C++](bst.cpp) · [Rust](../../../adapton-bench/src/bin/anderson_bst.rs)
 
 The [PSAC++ dynamic BST benchmark](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_bst_mapreduce.cpp) inserts batches and propagates map-reduce. We use its [Bst implementation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/bst.hpp) with integer keys as values and ask for the sum of their squares. This inexpensive aggregate can also be maintained by adding or subtracting the contribution of each changed key. It differs from the original string edit-distance minimum.
 
@@ -214,8 +214,8 @@ At 1,048,575 initial keys we sweep eight capacities for singles and six for batc
 Measured 29 December 2026, Intel i7-1165G7, AC performance profile, CPU 2, one Parlay worker, rustc 1.91.1 locked release, GCC 13.3.0. Rust library base 4acb4b7, PSAC++ 2bb497ff. Five repetitions of one history per case, seeded with 4008 + n + batch size. Seed 4009 shuffles policy order within each repetition. Use the pinned checkout and work directory above. From repository root run
 
 ```bash
-cargo build --release --locked --example anderson_bst
-driver="$PWD/target/release/examples/anderson_bst"
+cargo build --release --locked -p adapton-bench --bin anderson_bst
+driver="$PWD/target/release/anderson_bst"
 cd docs/anderson
 g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/bst.cpp -latomic -o "$work/bst"
 (cd psac && taskset -c 2 python3 -B bst.py "$driver" "$work/bst")
@@ -226,7 +226,7 @@ We repeated the entire sweep because system load varied during the [first sweep]
 
 ## Component roots after cuts and links
 
-[Tables](roots.md) · [Head-to-head trials](roots.csv) · [Matched comb trials](roots-controls.csv) · [Generator and oracle](roots.py) · [C++](roots.cpp) · [Demanded](../../../examples/anderson_roots.rs)
+[Tables](roots.md) · [Head-to-head trials](roots.csv) · [Matched comb trials](roots-controls.csv) · [Generator and oracle](roots.py) · [C++](roots.cpp) · [Demanded](../../../adapton-bench/src/bin/anderson_roots.rs)
 
 Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) motivates this structural experiment. The [upstream driver](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_treecontraction.cpp) cuts and reconnects pieces. We keep eight components and swap two equal-depth subtrees at a time. The pinned [DynamicTree](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/treecontraction.hpp) supports find_rep. Its path and subtree aggregates are commented out.
 
@@ -248,8 +248,8 @@ The separate comb sweep uses 64 layers per block through 1,048,576 vertices. Reb
 For each policy a new process starts from an initial parent array. Startup includes representation construction and the initial queries. Each subsequent step includes changing the representation, repair and all queries. Timers exclude edit selection, decoding, output, checking and teardown. Five repetitions of one history per size and shape. Seeds 4011 + vertex count for swaps and 4012 + vertex count for extra leaves. Execution order shuffled with 4013 and 4014. Measured 29 December 2026 on AC performance profile, Intel i7-1165G7 CPU 2, one Parlay worker, GCC 13.3.0, rustc 1.91.1, library base e951e55 and PSAC++ 2bb497ff. From repo root using the pinned checkout above run
 
 ```bash
-cargo build --release --locked --example anderson_roots
-driver="$PWD/target/release/examples/anderson_roots"
+cargo build --release --locked -p adapton-bench --bin anderson_roots
+driver="$PWD/target/release/anderson_roots"
 cd docs/anderson
 g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/roots.cpp -latomic -o "$work/roots"
 (cd psac && taskset -c 2 python3 -B roots.py "$driver" "$work/roots")
@@ -259,7 +259,7 @@ python3 -B plot_roots.py > psac/roots.md
 
 ## Unequal-depth rake and compress
 
-[32 swaps and work counts](rake.md) · [256 swaps](rake-long.md) · [Short trials](rake.csv) · [Long trials](rake-long.csv) · [Counts](rake-work.csv) · [Rust](../../../examples/anderson_rake.rs) · [C++](roots.cpp) · [Oracle](rake.py)
+[32 swaps and work counts](rake.md) · [256 swaps](rake-long.md) · [Short trials](rake.csv) · [Long trials](rake-long.csv) · [Counts](rake-work.csv) · [Rust](../../../adapton-bench/src/bin/anderson_rake.rs) · [C++](roots.cpp) · [Oracle](rake.py)
 
 The [PSAC++ implementation](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/treecontraction.hpp#L378-L420) associated with Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) supplies the transition rule. Both drivers use the same 31-bit mask each round. Parity of the masked vertex ID determines its coin. A non-root leaf rakes into its parent. A root with no children finishes. A unary non-root vertex compresses when its child has children, the vertex flips heads and its parent flips tails. Surviving neighbors bypass it in the next round.
 
@@ -277,15 +277,15 @@ Every returned root is checked against a traversal from all eight roots before r
 Measured 30 December 2026, Intel i7-1165G7 CPU 2, AC performance profile, one Parlay worker, GCC 13.3.0 and rustc 1.91.1 locked release. Library base bdfea9b, PSAC++ 2bb497ff. Five shuffled trials repeat the same history per case. Seeds 4015, 4016 and 4017 plus vertex count select edits, extra queries and masks. Seeds 4018 and 4019 shuffle short and long execution order. Host load varied. Compare policies within each sweep. Startup includes representation construction and initial queries. Each step includes publishing changed edges, propagation, queries and measured PSAC++ collection. Exclude input generation, decoding, output, checking and teardown. Each process builds once. From repo root with the pinned checkout above run
 
 ```bash
-cargo build --release --locked --example anderson_rake
-driver="$PWD/target/release/examples/anderson_rake"
-ADAPTON_COUNT_ROUNDS=1 cargo build --release --locked --example anderson_rake --target-dir "$work/count"
+cargo build --release --locked -p adapton-bench --bin anderson_rake
+driver="$PWD/target/release/anderson_rake"
+ADAPTON_COUNT_ROUNDS=1 cargo build --release --locked -p adapton-bench --bin anderson_rake --target-dir "$work/count"
 cd docs/anderson
 g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/roots.cpp -latomic -o "$work/rake"
 (cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake" --audit)
 (cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake")
 (cd psac && taskset -c 2 python3 -B rake.py "$driver" "$work/rake" --long)
-(cd psac && taskset -c 2 python3 -B rake.py "$work/count/release/examples/anderson_rake" --work)
+(cd psac && taskset -c 2 python3 -B rake.py "$work/count/release/anderson_rake" --work)
 python3 -B plot_rake.py > psac/rake.md
 python3 -B plot_rake.py --long > psac/rake-long.md
 ```

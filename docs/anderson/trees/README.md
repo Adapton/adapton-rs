@@ -47,8 +47,8 @@ The independent Python oracle stores explicit child lists and parent pointers an
 From the repository root run
 
 ```sh
-cargo build --release --locked --example anderson_trees
-driver="$PWD/target/release/examples/anderson_trees"
+cargo build --release --locked -p adapton-bench --bin anderson_trees
+driver="$PWD/target/release/anderson_trees"
 cd docs/anderson
 (cd trees && python3 -B check.py "$driver")
 (cd trees && taskset -c 2 python3 -B run.py "$driver")

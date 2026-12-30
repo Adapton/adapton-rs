@@ -1,4 +1,18 @@
-//! Component roots after swapping subtrees. See docs/anderson/psac.
+//! Should a forest browser walk to the root or maintain shortcuts?
+//!
+//! Exchange two subtrees at equal depths. The browser now needs the component
+//! root of each selected vertex. On a long comb, many paths can share a jump.
+//! Equal-depth swaps also preserve layers, so the driver can compose the parent
+//! choices of successive layers into one map.
+//!
+//! Jumps use [memo] and [cell_at].
+//! The layered version uses [thunks](adapton_rs::Thunk) over blocks of maps.
+//! Walking links, rebuilding maps and updating a known path by hand provide
+//! controls. Compare [contraction rounds](../anderson_rake/index.html) when
+//! depths may change, or [ordered forests](../anderson_trees/index.html)
+//! when a reader needs more than the root.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     io::{self, Read},

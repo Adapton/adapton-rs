@@ -1,4 +1,17 @@
-//! Fixed comb with unit spine links. See docs/anderson/suite/CHUNKS.md.
+//! When do several weight edits share a repair path?
+//!
+//! A comb has one pendant leaf at each spine vertex. With fixed unit links,
+//! raking a leaf adds its weight to the spine, and compressing adjacent runs
+//! adds their totals. The client asks for the total after each batch. Clustered
+//! edits can touch fewer blocks than equally many scattered edits.
+//!
+//! A [cell](adapton_rs::Cell) owns a block of weight pairs. The driver uses
+//! [thunks](adapton_rs::Thunk) for the local sums and their balanced reduction.
+//! The scan control recomputes the total. Compare the [circuit version](../anderson_suite/index.html)
+//! for individual gates and the [comb forest](../anderson_forest/index.html)
+//! for a change to the links themselves.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     io::{self, Read},

@@ -22,7 +22,7 @@ DEMAND_MODES = ["fresh", "direct", "group", "region"]
 
 
 def binary(driver):
-    return ROOT / "target/release/examples" / ("anderson_" + driver if driver else "anderson")
+    return ROOT / "target/release" / ("anderson_" + driver if driver else "anderson")
 records = {}
 
 

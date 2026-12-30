@@ -21,3 +21,9 @@ im-rc = "15.1"
 
 [profile.release]
 debug = 1
+
+[workspace]
+members = ["adapton-bench"]
+# The consensus and report drivers keep their independent lockfiles.
+exclude = ["experiments", "tools/report030", "tools/report95", "tools/standing36"]
+resolver = "2"
