@@ -48,3 +48,33 @@ taskset -c 2 python3 -B psac/check_work.py "$work/check"
 (cd psac && taskset -c 2 python3 -B run.py "$driver" "$work/blocks")
 python3 -B plot_psac.py > psac/results.md
 ```
+
+## First use
+
+Rebuild both drivers as above. From docs/anderson run
+
+```
+(cd psac && taskset -c 2 python3 -B prime.py "$driver" "$work/blocks")
+python3 -B plot_prime.py > psac/prime.md
+```
+
+The follow-up uses rustc 1.91.1 release and g++ 13.3 with the flags above,
+CPU 2 on AC with powersave, one Parlay worker. Each of five trials alternates
+system and cold/tiny order. Each condition gets a separate process.
+List and filter replay the single-edit oracle. d1, d128 and d256 reuse
+the changing histories from touch.py, 256 writes per demand and 1, 128
+or 256 distinct blocks. Both publish once per touched block. Each trace
+has 16 forward and 16 inverse batches at 1,048,576 bytes and width 1024.
+Every answer must match, including the initial fingerprint.
+
+Cold starts at editor construction. Tiny first builds, checks and drops
+a two-leaf graph over ab. Pool separately allocates and frees one SNode
+and PNode through Parlay. This samples only two allocators. Remaining
+initialization and eager first evaluation are inside graph construction.
+Read is the final value access including clock overhead. Parsing, runtime
+selection, process launch and final teardown are outside the timer.
+CSV repeats initial phase fields in ns for context. Fresh has no graph
+phases. Region has no separate collection pass. Repair excludes GC in
+the phase table. Cross-over is the first strict lead over that system’s
+Fresh at every remaining prefix, comparing pointwise median totals
+including collection. Charged adds pre once per trial before the median.

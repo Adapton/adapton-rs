@@ -84,8 +84,28 @@ int main(int argc,char** argv) {
     return false;
   };
   if (!check_threads()) return 3;
+  bool probe=mode.find("prime-")==0;
+  using Clock=std::chrono::steady_clock;
+  auto ns=[](auto t){return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count();};
+  int64_t pre=0, setup=0, build=0, read=0;
+  if(probe) {
+    auto t=Clock::now();
+    if(mode=="prime-tiny") {
+      Block a[2];
+      psac_write(&a[0],std::string("a"));
+      psac_write(&a[1],std::string("b"));
+      psac::Mod<Answer> out;
+      auto tiny=psac_run(tree,a,2,limit,&out);
+      if(out.value!=reduce_block("ab",limit)) return 4;
+    } else if(mode=="prime-pool") {
+      parlay::type_allocator<psac::SNode>::free(parlay::type_allocator<psac::SNode>::alloc());
+      parlay::type_allocator<psac::PNode>::free(parlay::type_allocator<psac::PNode>::alloc());
+    } else if(mode!="prime-cold" && mode!="prime-fresh") return 2;
+    if(mode=="prime-tiny" || mode=="prime-pool") pre=ns(t);
+    mode=mode=="prime-fresh" ? "fresh" : "adapter";
+  }
   const std::string initial=data;
-  for (int run=0;run<2;run++) {
+  for (int run=0;run<(probe?1:2);run++) {
     data=initial;
     using Clock=std::chrono::steady_clock;
     auto start=Clock::now();
@@ -120,8 +140,11 @@ int main(int argc,char** argv) {
       std::vector<size_t> touched;
       for(size_t j=0;j<count;j++) psac_write(&blocks[j],editor.substr(j*width,width));
       psac::Mod<Answer> root;
+      if(probe) setup=ns(start);
       auto computation=psac_run(tree,blocks.data(),count,limit,&root);
+      if(probe) build=ns(start)-setup;
       sample(root.value);
+      if(probe) read=times[0]-setup-build;
       for(size_t i=0;i<edits.size();i+=batch) {
         start=Clock::now();
         if(api) {
@@ -150,7 +173,11 @@ int main(int argc,char** argv) {
         cleanup.back()=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-gc).count();
       }
     } else return 2;
-    for(size_t i=0;i<times.size();i++) std::cout<<times[i]<<","<<answers[i].first<<","<<cleanup[i]<<"\n";
+    for(size_t i=0;i<times.size();i++) {
+      std::cout<<times[i]<<","<<answers[i].first<<","<<cleanup[i];
+      if(probe) std::cout<<","<<pre<<","<<setup<<","<<build<<","<<read;
+      std::cout<<"\n";
+    }
     if (!check_threads()) return 3;
   }
 }

@@ -160,6 +160,9 @@ fn batches() {
         return demand::run::<false>(policy, k, w, size, edits, data);
     }
     assert!(k < 2 && data.len().is_multiple_of(w) && edits.len().is_multiple_of(size));
+    if let Some(policy) = mode.strip_prefix("prime-") {
+        return prime(policy, k, w, size, edits, data);
+    }
     // For the one-worker comparison only, run twice with fresh graphs in one process.
     if let Some(policy) = mode.strip_prefix("pair-") {
         for _ in 0..2 {
@@ -291,5 +294,62 @@ fn adapter(data: &[u8], k: u8, w: usize, size: usize, edits: &[[usize; 2]], trac
         for (ns, a) in out {
             println!("{ns},{a}");
         }
+    }
+}
+
+// One measured session per process. Only the tiny condition initializes a graph first.
+fn prime(policy: &str, k: u8, w: usize, size: usize, edits: &[[usize; 2]], mut data: Vec<u8>) {
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|&[i, v]| (i, u8::try_from(v).unwrap()))
+        .collect();
+    set_mode(Mode::Timing);
+    let t = Instant::now();
+    let pre = if policy == "tiny" {
+        {
+            let mut r = Region::new();
+            let writer = region::ByteBlocks::new(&mut r, b"ab", 1).unwrap();
+            let root = fixed_tree(&mut r, writer.leaves(), k, |n| n);
+            let output = r.observe(&root, Symbol::nat(1));
+            assert_eq!(output.value(), reduce(b"ab", k, || unreachable!()));
+        }
+        t.elapsed().as_nanos()
+    } else {
+        0
+    };
+    let mut rows = Vec::new();
+    let (mut setup, mut build, mut read) = (0, 0, 0);
+    if policy == "fresh" {
+        for batch in std::iter::once(&[][..]).chain(edits.chunks(size)) {
+            let start = Instant::now();
+            for &(i, v) in batch {
+                data[i] = v;
+            }
+            let a = reduce(&data, k, || unreachable!());
+            rows.push((start.elapsed().as_nanos(), a.0));
+        }
+    } else {
+        assert!(matches!(policy, "cold" | "tiny"));
+        let start = Instant::now();
+        let mut r = Region::new();
+        let mut writer = region::ByteBlocks::new(&mut r, &data, w).unwrap();
+        setup = start.elapsed().as_nanos();
+        let root = fixed_tree(&mut r, writer.leaves(), k, |n| n);
+        let mut output = r.observe(&root, Symbol::nat(0));
+        build = start.elapsed().as_nanos() - setup;
+        let a = output.value();
+        let ns = start.elapsed().as_nanos();
+        read = ns - setup - build;
+        rows.push((ns, a.0));
+        for batch in edits.chunks(size) {
+            let start = Instant::now();
+            writer.publish(&mut output, batch).unwrap();
+            output.stabilize();
+            let a = output.value();
+            rows.push((start.elapsed().as_nanos(), a.0));
+        }
+    }
+    for (ns, a) in rows {
+        println!("{ns},{a},0,{pre},{setup},{build},{read}");
     }
 }
