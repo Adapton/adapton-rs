@@ -1,10 +1,10 @@
 use super::*;
 #[derive(Clone)]
-pub(super) struct Rope {
-    pub(super) tree: Tree<i64>,
+pub(super) struct Rope<T = i64> {
+    pub(super) tree: Tree<T>,
     len: usize,
     depth: u32,
-    kids: Option<Rc<(Rope, Rope)>>,
+    pub(super) kids: Option<Rc<(Rope<T>, Rope<T>)>>,
     id: Symbol,
 }
 pub(super) struct Editor(pub(super) u64);
@@ -13,7 +13,8 @@ impl Editor {
         self.0 += 1;
         Symbol::nat(self.0)
     }
-    pub(super) fn build(&mut self, xs: &[i64]) -> Rope {
+    pub(super) fn build<T: adapton_rs::Data>(&mut self, xs: &[T]) -> Rope<T> {
+        assert!(!xs.is_empty());
         if let [v] = xs {
             let id = self.key();
             return Rope {
@@ -21,7 +22,7 @@ impl Editor {
                     id.clone(),
                     LevelTree::Element {
                         symbol: id.clone(),
-                        element: *v,
+                        element: v.clone(),
                     },
                 ),
                 len: 1,
@@ -35,7 +36,12 @@ impl Editor {
         let b = self.build(r);
         self.cat(a, b, None)
     }
-    fn cat(&mut self, l: Rope, r: Rope, old: Option<&Rope>) -> Rope {
+    fn cat<T: adapton_rs::Data>(
+        &mut self,
+        l: Rope<T>,
+        r: Rope<T>,
+        old: Option<&Rope<T>>,
+    ) -> Rope<T> {
         let id = old.map_or_else(|| self.key(), |t| t.id.clone());
         let node = LevelTree::Binary {
             symbol: id.clone(),
@@ -57,7 +63,7 @@ impl Editor {
             id,
         }
     }
-    fn split(&mut self, t: &Rope, n: usize) -> (Rope, Rope) {
+    fn split<T: adapton_rs::Data>(&mut self, t: &Rope<T>, n: usize) -> (Rope<T>, Rope<T>) {
         let (a, b) = t.kids.as_deref().unwrap();
         match n.cmp(&a.len) {
             std::cmp::Ordering::Equal => (a.clone(), b.clone()),
@@ -71,7 +77,7 @@ impl Editor {
             }
         }
     }
-    fn balance(&mut self, t: Rope) -> Rope {
+    fn balance<T: adapton_rs::Data>(&mut self, t: Rope<T>) -> Rope<T> {
         if t.depth <= t.len.next_power_of_two().ilog2() {
             return t;
         }
@@ -80,7 +86,7 @@ impl Editor {
         let r = self.balance(b);
         self.cat(l, r, None)
     }
-    pub(super) fn prepend(&mut self, t: &Rope, x: Rope) -> Rope {
+    pub(super) fn prepend<T: adapton_rs::Data>(&mut self, t: &Rope<T>, x: Rope<T>) -> Rope<T> {
         if let Some((a, b)) = t.kids.as_deref() {
             let l = self.prepend(a, x);
             let u = self.cat(l, b.clone(), Some(t));

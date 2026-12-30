@@ -1,5 +1,5 @@
-//! Report 044. Single-element mrope editor after Rainey and Hammer.
-//! filter44 N edits seed fresh|mrope|level|k4|k7|k10 timing|verify|counts filter|sum
+//! Report 044. Single-element and chunked mrope editor after Rainey and Hammer.
+//! filter44 N edits seed fresh|m4|m7|m10|mrope|level|k4|k7|k10 timing|verify|counts filter|sum
 use adapton_rs::{
     cell, get,
     level_tree::{self, LevelTree, Tree},
@@ -18,6 +18,7 @@ type Chunk = Rc<Vec<(Symbol, i64)>>;
 struct Out(Option<Rc<Node>>);
 #[derive(Debug)]
 struct Node {
+    leaves: usize,
     len: usize,
     depth: u32,
     body: Body,
@@ -52,6 +53,7 @@ impl Out {
             Self(None)
         } else {
             Self(Some(Rc::new(Node {
+                leaves: 1,
                 len: xs.len(),
                 depth: 0,
                 body: Body::Leaf(xs),
@@ -62,22 +64,23 @@ impl Out {
         let Body::Pair(a, b) = &self.0.as_ref().unwrap().body else {
             unreachable!()
         };
-        match i.cmp(&a.len()) {
+        let left = a.0.as_ref().unwrap().leaves;
+        match i.cmp(&left) {
             std::cmp::Ordering::Equal => (a.clone(), b.clone()),
             std::cmp::Ordering::Less => {
                 let (l, r) = a.split(i);
                 (l, join(&r, b))
             }
             std::cmp::Ordering::Greater => {
-                let (l, r) = b.split(i - a.len());
+                let (l, r) = b.split(i - left);
                 (join(a, &l), r)
             }
         }
     }
     fn balance(self, factor: u32) -> Self {
         if let Some(n) = &self.0 {
-            if n.depth > factor * n.len.next_power_of_two().ilog2() {
-                let (l, r) = self.split(n.len / 2);
+            if n.depth > factor * n.leaves.next_power_of_two().ilog2() {
+                let (l, r) = self.split(n.leaves / 2);
                 return join(&l.balance(1), &r.balance(1));
             }
         }
@@ -100,6 +103,7 @@ fn join(a: &Out, b: &Out) -> Out {
         (None, _) => b.clone(),
         (_, None) => a.clone(),
         (Some(l), Some(r)) => Out(Some(Rc::new(Node {
+            leaves: l.leaves + r.leaves,
             len: l.len + r.len,
             depth: 1 + l.depth.max(r.depth),
             body: Body::Pair(a.clone(), b.clone()),
@@ -126,6 +130,39 @@ fn blocked(t: &Tree<Chunk>) -> Out {
         |_, xs| Out::leaf(xs.iter().map(|v| v.1).filter(|x| *x > 20).collect()),
         |_, a, b| join(a, b),
     )
+}
+fn rope_blocked(t: &Tree<Chunk>) -> Out {
+    level_tree::reduce(
+        t,
+        &Out(None),
+        |_, xs| Out::leaf(xs.iter().map(|v| v.1).filter(|x| *x > 20).collect()),
+        |_, a, b| join(a, b).balance(2),
+    )
+}
+// A chunk occupies exactly one structural leaf, irrespective of its width.
+fn prepend_chunk(ed: &mut Editor, t: Rope<Chunk>, id: Symbol, k: u64) -> Rope<Chunk> {
+    let mut leaf = &t;
+    while let Some(pair) = leaf.kids.as_deref() {
+        leaf = &pair.0;
+    }
+    let LevelTree::Element { symbol, element } = get(&leaf.tree) else {
+        unreachable!()
+    };
+    let mut first = vec![(id, 99999)];
+    if element[0].0.whole_level() >= k {
+        let x = ed.build(&[Rc::new(first)]);
+        ed.prepend(&t, x)
+    } else {
+        first.extend_from_slice(&element);
+        put(
+            &leaf.tree,
+            LevelTree::Element {
+                symbol,
+                element: Rc::new(first),
+            },
+        );
+        t
+    }
 }
 fn sum(t: &Tree<Chunk>) -> i64 {
     level_tree::reduce(t, &0, |_, xs| xs.iter().map(|v| v.1).sum(), |_, a, b| a + b)
@@ -158,6 +195,7 @@ fn main() {
     let mut ed = Editor(0);
     let mut rope: Option<Rope> = None;
     let mut head = None;
+    let mut chunk_rope = None;
     let mut blocks = None;
     let mut flat = Vec::new();
     let mut rows = vec![];
@@ -187,6 +225,26 @@ fn main() {
                 } else {
                     fresh = flat.iter().copied().filter(|x| *x > 20).collect();
                     std::hint::black_box(&fresh).len() as i64
+                }
+            }
+            "m4" | "m7" | "m10" => {
+                let k = mode[1..].parse().unwrap();
+                let t = if i == 0 {
+                    let leaves: Vec<_> = level_tree::chunk_input(&items().collect::<Vec<_>>(), k)
+                        .into_iter()
+                        .map(|(_, chunk)| chunk)
+                        .collect();
+                    ed.build(&leaves)
+                } else {
+                    prepend_chunk(&mut ed, chunk_rope.take().unwrap(), id(), k)
+                };
+                let root = t.tree.clone();
+                chunk_rope = Some(t);
+                if reduce {
+                    memo(Symbol::text("sum"), sum, root)
+                } else {
+                    out = memo(Symbol::text("filter"), rope_blocked, root);
+                    out.len() as i64
                 }
             }
             "mrope" => {
