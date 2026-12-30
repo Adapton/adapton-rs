@@ -1,5 +1,5 @@
 name: CI
-# Four jobs (the fourth, consensus, below): the crate's tests, lints and docs (test); every result of the reports' programs checked against a sort from
+# The Anderson job checks local benchmark histories. The other jobs: the crate's tests, lints and docs (test); every result of the reports' programs checked against a sort from
 # scratch, in both of the crate's modes, timings ignored (correctness); and each report's sweeps at a small size, so
 # the scripts that make the reports' plots and tables keep working as the crate changes (reports). The reports' own
 # sizes run by hand: reports.yml.
@@ -29,6 +29,20 @@ jobs:
       - run: cargo test --doc
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo doc --no-deps
+
+  anderson:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and replay local benchmark histories
+        run: |
+          cargo build --locked --release \
+            --example anderson --example anderson_suite --example anderson_comb \
+            --example anderson_blocks --example anderson_forest --example anderson_trees \
+            --example anderson_bst --example anderson_splice --example anderson_roots --example anderson_rake
+          python3 -B docs/anderson/ci.py
 
   correctness:
     runs-on: ubuntu-latest

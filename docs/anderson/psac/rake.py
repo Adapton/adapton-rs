@@ -85,47 +85,48 @@ def run(port,mode,script,answers,audit=False):
 
 
 os.environ['PARLAY_NUM_THREADS']='1'
-if '--audit' in sys.argv:
-    for n in [512,2048,4096]:
-        for shape in ['comb','binary']:
-            print('audit',n,shape,flush=True)
-            script,answers=history(n,shape,8)
-            reference=[v[8:] for v,_ in run('cpp','psac',script,answers,True)]
-            for mode in ['dd','rebuild']:
-                for i,(values,_) in enumerate(run('rs',mode,script,answers,True)):
-                    got=values[8:]
-                    assert len(got)==len(reference[i])==2*n
-                    for j,(x,y) in enumerate(zip(got,reference[i])):
-                        assert x==y,(n,shape,mode,i,j//2,j%2,x,y)
-    sys.exit()
+if __name__ == "__main__":
+    if '--audit' in sys.argv:
+        for n in [512,2048,4096]:
+            for shape in ['comb','binary']:
+                print('audit',n,shape,flush=True)
+                script,answers=history(n,shape,8)
+                reference=[v[8:] for v,_ in run('cpp','psac',script,answers,True)]
+                for mode in ['dd','rebuild']:
+                    for i,(values,_) in enumerate(run('rs',mode,script,answers,True)):
+                        got=values[8:]
+                        assert len(got)==len(reference[i])==2*n
+                        for j,(x,y) in enumerate(zip(got,reference[i])):
+                            assert x==y,(n,shape,mode,i,j//2,j%2,x,y)
+        sys.exit()
 
-if '--work' in sys.argv:
-    with open('rake-work.csv','w') as f:
+    if '--work' in sys.argv:
+        with open('rake-work.csv','w') as f:
+            write=csv.writer(f,lineterminator='\n').writerow
+            write(['vertices','shape','queries','step','rebuild','dd'])
+            for n in [4096,16384,65536]:
+                for shape in ['comb','binary']:
+                    for q in [8,256]:
+                        script,answers=history(n,shape,q)
+                        rows=[[count for _,count in run('rs',mode,script,answers)]
+                              for mode in ['rebuild','dd']]
+                        for step,counts in enumerate(zip(*rows)):
+                            assert counts[0]>=n
+                            write([n,shape,q,step,*counts])
+        sys.exit()
+
+    rng=random.Random(4019 if long_run else 4018)
+    with open('rake-long.csv' if long_run else 'rake.csv','w') as f:
         write=csv.writer(f,lineterminator='\n').writerow
-        write(['vertices','shape','queries','step','rebuild','dd'])
-        for n in [4096,16384,65536]:
+        write(['vertices','shape','queries','trial','port','mode','step','weighted_root_sum','ns'])
+        for n in ([65536] if long_run else [4096,16384,65536]):
             for shape in ['comb','binary']:
                 for q in [8,256]:
+                    print(n,shape,q,flush=True)
                     script,answers=history(n,shape,q)
-                    rows=[[count for _,count in run('rs',mode,script,answers)]
-                          for mode in ['rebuild','dd']]
-                    for step,counts in enumerate(zip(*rows)):
-                        assert counts[0]>=n
-                        write([n,shape,q,step,*counts])
-    sys.exit()
-
-rng=random.Random(4019 if long_run else 4018)
-with open('rake-long.csv' if long_run else 'rake.csv','w') as f:
-    write=csv.writer(f,lineterminator='\n').writerow
-    write(['vertices','shape','queries','trial','port','mode','step','weighted_root_sum','ns'])
-    for n in ([65536] if long_run else [4096,16384,65536]):
-        for shape in ['comb','binary']:
-            for q in [8,256]:
-                print(n,shape,q,flush=True)
-                script,answers=history(n,shape,q)
-                for trial in range(5):
-                    jobs=[('cpp','psac'),('cpp','walk'),('rs','walk'),('rs','dd'),('rs','rebuild')]
-                    rng.shuffle(jobs)
-                    for port,mode in jobs:
-                        for step,(got,ns) in enumerate(run(port,mode,script,answers)):
-                            write([n,shape,q,trial,port,mode,step,sum((i+1)*v for i,v in enumerate(got)),ns])
+                    for trial in range(5):
+                        jobs=[('cpp','psac'),('cpp','walk'),('rs','walk'),('rs','dd'),('rs','rebuild')]
+                        rng.shuffle(jobs)
+                        for port,mode in jobs:
+                            for step,(got,ns) in enumerate(run(port,mode,script,answers)):
+                                write([n,shape,q,trial,port,mode,step,sum((i+1)*v for i,v in enumerate(got)),ns])

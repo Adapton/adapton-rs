@@ -78,25 +78,26 @@ def replay(config,demand,trial,raw,expected):
                "" if counts else ns,misses,reevals,checks,gets]
 
 
-dest = Path("samples.csv")
-if "--resume" not in sys.argv or not dest.exists():
-    dest.write_text("spine,demand,trial,policy,random,width,step,ns,misses,reevals,checks,gets\n")
-with dest.open() as f:
-    done = {(int(r["spine"]),int(r["demand"]),int(r["trial"])) for r in csv.DictReader(f)}
-for n in SIZES:
-    raw,expected = workload(n)
-    for demand in (1,8):
-        for trial in range(4):
-            key = n*BLOCK,demand,trial
-            if key in done:
-                continue
-            print(*key,flush=True)
-            order = list(configs(n))
-            random.Random(700+trial).shuffle(order)
-            samples = []
-            for config in order:
-                if trial == 3 and config[1] == 0:
+if __name__ == "__main__":
+    dest = Path("samples.csv")
+    if "--resume" not in sys.argv or not dest.exists():
+        dest.write_text("spine,demand,trial,policy,random,width,step,ns,misses,reevals,checks,gets\n")
+    with dest.open() as f:
+        done = {(int(r["spine"]),int(r["demand"]),int(r["trial"])) for r in csv.DictReader(f)}
+    for n in SIZES:
+        raw,expected = workload(n)
+        for demand in (1,8):
+            for trial in range(4):
+                key = n*BLOCK,demand,trial
+                if key in done:
                     continue
-                samples.extend([*key,*row] for row in replay(config,demand,trial,raw,expected))
-            with dest.open("a") as f:
-                csv.writer(f,lineterminator="\n").writerows(samples)
+                print(*key,flush=True)
+                order = list(configs(n))
+                random.Random(700+trial).shuffle(order)
+                samples = []
+                for config in order:
+                    if trial == 3 and config[1] == 0:
+                        continue
+                    samples.extend([*key,*row] for row in replay(config,demand,trial,raw,expected))
+                with dest.open("a") as f:
+                    csv.writer(f,lineterminator="\n").writerows(samples)

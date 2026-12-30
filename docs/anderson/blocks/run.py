@@ -36,27 +36,28 @@ def workload(k,n,hits):
     answers += answers[-2::-1]
     return data, [(0,0)]+edits+undo[::-1], answers
 
-files = [Path("samples.csv")]
-assert len(files)==len(sys.argv)-1
-for path in files:
-    path.write_text('case,n,trial,width,step,ns,answer\n')
-rng = random.Random(39)
-for n in [4096,16384,65536,262144,1048576]:
-    hits = list(geometry(n))
-    for k,name in enumerate(names):
-        print(n,name,flush=True)
-        data,edits,expected = workload(k,n,hits)
-        if n==4096:
-            assert expected == CASES[name](name,n)[3]
-        args = [str(v) for pair in edits for v in pair]
-        for trial in range(3):
-            widths = [0,64,256,1024,4096]
-            rng.shuffle(widths)
-            for w in widths:
-                for path,exe in zip(files, sys.argv[1:]):
-                    raw = subprocess.check_output([exe,str(k),str(w),*args],input=data)
-                    rows = [tuple(map(int,r.split(b','))) for r in raw.splitlines()]
-                    assert [a for _,a in rows]==expected,(exe,k,n,w)
-                    with path.open('a') as f:
-                        csv.writer(f,lineterminator='\n').writerows(
-                            [name,n,trial,w,i,t,a] for i,(t,a) in enumerate(rows))
+if __name__ == "__main__":
+    files = [Path("samples.csv")]
+    assert len(files)==len(sys.argv)-1
+    for path in files:
+        path.write_text('case,n,trial,width,step,ns,answer\n')
+    rng = random.Random(39)
+    for n in [4096,16384,65536,262144,1048576]:
+        hits = list(geometry(n))
+        for k,name in enumerate(names):
+            print(n,name,flush=True)
+            data,edits,expected = workload(k,n,hits)
+            if n==4096:
+                assert expected == CASES[name](name,n)[3]
+            args = [str(v) for pair in edits for v in pair]
+            for trial in range(3):
+                widths = [0,64,256,1024,4096]
+                rng.shuffle(widths)
+                for w in widths:
+                    for path,exe in zip(files, sys.argv[1:]):
+                        raw = subprocess.check_output([exe,str(k),str(w),*args],input=data)
+                        rows = [tuple(map(int,r.split(b','))) for r in raw.splitlines()]
+                        assert [a for _,a in rows]==expected,(exe,k,n,w)
+                        with path.open('a') as f:
+                            csv.writer(f,lineterminator='\n').writerows(
+                                [name,n,trial,w,i,t,a] for i,(t,a) in enumerate(rows))

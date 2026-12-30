@@ -58,33 +58,34 @@ def history(n,shape,q):
     return ' '.join(map(str,script)),answers
 
 
-os.environ['PARLAY_NUM_THREADS']='1'
-controls='--controls' in sys.argv
-rng=random.Random(4014 if controls else 4013)
-with open('roots-controls.csv' if controls else 'roots.csv','w') as f:
-    write=csv.writer(f,lineterminator='\n').writerow
-    write(['vertices','shape','queries','trial','port','mode','step','weighted_root_sum','ns'])
-    for n in ([4096,16384,65536,262144,1048576] if controls else [4096,16384,65536]):
-        for shape in (['comb'] if controls else ['comb','binary']):
-            for q in [8,256]:
-                print(n,shape,q,flush=True)
-                if q==8:
-                    script,answers=history(n,shape,256)
-                    full=script.split()
-                    small=' '.join(full[:1]+['8']+full[2:n+10]+full[n+258:])
-                    cases=[(small,[row[:8] for row in answers]),(script,answers)]
-                script,answers=cases[int(q==256)]
-                for trial in range(5):
-                    jobs=[('cpp','psac'),('cpp','walk'),('rs','0'),('rs','4'),('rs','8')]
-                    if shape=='comb':
-                        jobs.extend(('rs',str(w)) for w in [16,64,256])
-                    if controls:
-                        jobs=[('rs',m) for m in ['0','1','2','64']]
-                    rng.shuffle(jobs)
-                    for port,mode in jobs:
-                        exe=sys.argv[1 if port=='rs' else 2]
-                        result=subprocess.check_output([exe,mode],input=script,text=True,timeout=90)
-                        for step,(line,want) in enumerate(zip(result.splitlines(),answers,strict=True)):
-                            *got,ns=map(int,line.split())
-                            assert got==want,(n,shape,q,port,mode,step,got[:8],want[:8])
-                            write([n,shape,q,trial,port,mode,step,sum((i+1)*v for i,v in enumerate(got)),ns])
+if __name__ == "__main__":
+    os.environ['PARLAY_NUM_THREADS']='1'
+    controls='--controls' in sys.argv
+    rng=random.Random(4014 if controls else 4013)
+    with open('roots-controls.csv' if controls else 'roots.csv','w') as f:
+        write=csv.writer(f,lineterminator='\n').writerow
+        write(['vertices','shape','queries','trial','port','mode','step','weighted_root_sum','ns'])
+        for n in ([4096,16384,65536,262144,1048576] if controls else [4096,16384,65536]):
+            for shape in (['comb'] if controls else ['comb','binary']):
+                for q in [8,256]:
+                    print(n,shape,q,flush=True)
+                    if q==8:
+                        script,answers=history(n,shape,256)
+                        full=script.split()
+                        small=' '.join(full[:1]+['8']+full[2:n+10]+full[n+258:])
+                        cases=[(small,[row[:8] for row in answers]),(script,answers)]
+                    script,answers=cases[int(q==256)]
+                    for trial in range(5):
+                        jobs=[('cpp','psac'),('cpp','walk'),('rs','0'),('rs','4'),('rs','8')]
+                        if shape=='comb':
+                            jobs.extend(('rs',str(w)) for w in [16,64,256])
+                        if controls:
+                            jobs=[('rs',m) for m in ['0','1','2','64']]
+                        rng.shuffle(jobs)
+                        for port,mode in jobs:
+                            exe=sys.argv[1 if port=='rs' else 2]
+                            result=subprocess.check_output([exe,mode],input=script,text=True,timeout=90)
+                            for step,(line,want) in enumerate(zip(result.splitlines(),answers,strict=True)):
+                                *got,ns=map(int,line.split())
+                                assert got==want,(n,shape,q,port,mode,step,got[:8],want[:8])
+                                write([n,shape,q,trial,port,mode,step,sum((i+1)*v for i,v in enumerate(got)),ns])

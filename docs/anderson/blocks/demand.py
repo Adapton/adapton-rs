@@ -35,24 +35,25 @@ def history(n,k):
     return data,edits+undo[::-1],answers+answers[-2::-1]
 
 
-with open('demand.csv','w') as f:
-    out=csv.writer(f,lineterminator='\n')
-    out.writerow('case,n,period,mode,trial,step,ns,full,left,leaves,joins'.split(','))
-    for n in [16384,65536,262144,1048576]:
-        for k,name in enumerate(['List','Filter']):
-            print(n,name,flush=True)
-            data,edits,answers=history(n,k)
-            args=[str(x) for pair in edits for x in pair]
-            for trial in range(6):
-                jobs=[(period,m) for period in (1,8,32) for m in modes]
-                rng.shuffle(jobs)
-                for period,m in jobs:
-                    policy=('count-' if trial==5 else '')+m
-                    raw=subprocess.check_output([sys.argv[1],'--batch','demand-'+policy,str(k),'1024',str(period),*args],input=data)
-                    rows=[list(map(int,r.split(b','))) for r in raw.splitlines()]
-                    assert len(rows)==33
-                    for i,(ns,a,b,l,j) in enumerate(rows):
-                        x,y=answers[i]
-                        assert (a,b)==(x,y if i and i%period==0 else -1),(n,k,m,period,i,a,b,x,y)
-                        out.writerow([name,n,period,m,trial,i,ns if trial<5 else '',a,b,l,j])
-            f.flush()
+if __name__ == "__main__":
+    with open('demand.csv','w') as f:
+        out=csv.writer(f,lineterminator='\n')
+        out.writerow('case,n,period,mode,trial,step,ns,full,left,leaves,joins'.split(','))
+        for n in [16384,65536,262144,1048576]:
+            for k,name in enumerate(['List','Filter']):
+                print(n,name,flush=True)
+                data,edits,answers=history(n,k)
+                args=[str(x) for pair in edits for x in pair]
+                for trial in range(6):
+                    jobs=[(period,m) for period in (1,8,32) for m in modes]
+                    rng.shuffle(jobs)
+                    for period,m in jobs:
+                        policy=('count-' if trial==5 else '')+m
+                        raw=subprocess.check_output([sys.argv[1],'--batch','demand-'+policy,str(k),'1024',str(period),*args],input=data)
+                        rows=[list(map(int,r.split(b','))) for r in raw.splitlines()]
+                        assert len(rows)==33
+                        for i,(ns,a,b,l,j) in enumerate(rows):
+                            x,y=answers[i]
+                            assert (a,b)==(x,y if i and i%period==0 else -1),(n,k,m,period,i,a,b,x,y)
+                            out.writerow([name,n,period,m,trial,i,ns if trial<5 else '',a,b,l,j])
+                f.flush()

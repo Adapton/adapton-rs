@@ -77,20 +77,21 @@ def measure(n,trial,base):
             yield n,trial,order,layout,k,kind,step,ns,answer,touched
 
 
-dest = Path("comb-traces.csv")
-if "--resume" not in sys.argv or not dest.exists():
-    dest.write_text("n,trial,order,layout,k,kind,step,ns,answer,touched\n")
-with dest.open() as f:
-    done = {(int(r["n"]),int(r["trial"])) for r in csv.DictReader(f)}
-for n in SIZES:
-    base = None
-    for trial in range(3):
-        if (n,trial) in done:
-            continue
-        if base is None:
-            base = circuit(n, len(list(trace(n,trial))))
-            gc.collect()
-        print(n,trial,flush=True)
-        rows = list(measure(n,trial,base))
-        with dest.open("a") as f:
-            csv.writer(f,lineterminator="\n").writerows(rows)
+if __name__ == "__main__":
+    dest = Path("comb-traces.csv")
+    if "--resume" not in sys.argv or not dest.exists():
+        dest.write_text("n,trial,order,layout,k,kind,step,ns,answer,touched\n")
+    with dest.open() as f:
+        done = {(int(r["n"]),int(r["trial"])) for r in csv.DictReader(f)}
+    for n in SIZES:
+        base = None
+        for trial in range(3):
+            if (n,trial) in done:
+                continue
+            if base is None:
+                base = circuit(n, len(list(trace(n,trial))))
+                gc.collect()
+            print(n,trial,flush=True)
+            rows = list(measure(n,trial,base))
+            with dest.open("a") as f:
+                csv.writer(f,lineterminator="\n").writerows(rows)
