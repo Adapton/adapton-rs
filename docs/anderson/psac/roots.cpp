@@ -2,8 +2,15 @@
 #include <memory>
 #include <psac/examples/treecontraction.hpp>
 
+#ifdef STATIC_REPLAY
+#include "static_tree.hpp"
+#endif
+
 int main(int argc,char** argv){
   if((argc!=2 && argc!=3) || parlay::num_workers()!=1) return 1;
+#ifdef STATIC_REPLAY
+  std::unique_ptr<Corrected> seq;
+#endif
   const bool contract=std::string(argv[1])=="psac";
   int n,q;
   std::cin>>n>>q;
@@ -31,6 +38,26 @@ int main(int argc,char** argv){
     std::vector<int> answers;
     answers.reserve(q);
     auto t=std::chrono::steady_clock::now();
+#ifdef STATIC_REPLAY
+    if(std::string(argv[1])=="seq"){
+      if(!step){
+        std::vector<std::vector<int>> adj(n);
+        for(int i=0;i<n;i++) if(initial[i]!=i) adj[initial[i]].push_back(i);
+        seq=std::make_unique<Corrected>(n,adj);
+        std::copy(masks.begin(),masks.end(),seq->randomness.begin());
+      }else{
+        // The swap preserves each parent's degree and vacates one slot.
+        for(auto [p,v]:cuts) seq->C(0,p,seq->P(0,v).second)=-1;
+        for(auto& [p,c]:links){
+          int j=seq->C(0,p,0)==-1 ? 0 : 1;
+          seq->C(0,p,j)=c[0];
+          seq->P(0,c[0])={p,j};
+        }
+      }
+      seq->tree_contraction(false);
+      for(int v:queries) answers.push_back(seq->find_rep(v));
+    }else
+#endif
     if(contract){
       if(!step){
         std::vector<std::vector<int>> adj(n);

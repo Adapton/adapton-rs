@@ -1,6 +1,7 @@
 """Replay repository-local Anderson histories. No timing or cross-port dependency."""
 import hashlib
 import json
+import random
 from pathlib import Path
 import subprocess
 import sys
@@ -134,6 +135,14 @@ def structural():
         if queries:
             modes = [[*args, "--ranges"] for args in modes + [["index"]]]
         check(f"splice/{queries}", "splice", modes, data.encode(), expected, slice(None, -1), None)
+        # Coin masks are part of the input. Exercise both list query contracts
+        # without requiring a PSAC++ checkout in this repository's CI.
+        rng = random.Random(4045)
+        masks = " ".join(str(rng.getrandbits(31)) for _ in range(48))
+        n, width, tail = data.split(" ", 2)
+        script = f"{n} {width} {masks} {tail}".encode()
+        args = ["rounds", "--ranges"] if queries else ["rounds"]
+        check(f"list-rounds/{queries}", "splice", [args], script, expected, slice(None, -1), None)
     edits, answers = bst.history(16383, 1)
     data = " ".join(map(str, [16383, 127, 1, *edits])).encode()
     check("bst", "bst", [["fresh"], ["set"], ["dd"]], data, answers, slice(None, -1), None)

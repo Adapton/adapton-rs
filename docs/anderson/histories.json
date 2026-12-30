@@ -90,6 +90,18 @@
       "runs": 2,
       "steps": 129
     },
+    "list-rounds/0": {
+      "answers_sha256": "001f617888a92f8d6391d320005a0cbc434984ebfe20218dad75a61c1c4f7928",
+      "input_sha256": "7480729ef0ecdfdb5850d9b2a507d586f3ca2f3e2b991ab64bd4be18678ed725",
+      "runs": 1,
+      "steps": 66
+    },
+    "list-rounds/4": {
+      "answers_sha256": "4d86c9b1873b5f892edbab3c9c85939b8c0bf64e5b85d87b455403e92d16a211",
+      "input_sha256": "c9d32740bc0340b2eb476053fda54937083c4d6fba2a403121309462e793221a",
+      "runs": 1,
+      "steps": 66
+    },
     "list/cancel": {
       "answers_sha256": "92d3ed9e40c5b9bd164665e9e33973e44f6bbb85d7347b2dfcb84f89ec2b499c",
       "input_sha256": "380c0c05eb9150f341204ade715718a37afd0d2e4a098edde4b6f93bba5abd21",
