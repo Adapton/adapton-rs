@@ -8,8 +8,18 @@
 #include "static_list.hpp"
 #endif
 int main(int argc,char**argv){
+#ifdef STATIC_REPLAY
+  if(argc==2 && std::string(argv[1])=="masks"){
+    std::mt19937 gen(4004);
+    for(int i=0;i<176;i++) std::cout<<(gen()>>1)<<" ";
+    return 0;
+  }
+  const bool audit=argc==3 && std::string(argv[2])=="audit";
+#else
+  const bool audit=false;
+#endif
   const bool ranges=argc==3 && std::string(argv[2])=="--ranges";
-  if((argc!=2 && !ranges) || parlay::num_workers()!=1) return 1;
+  if((argc!=2 && !ranges && !audit) || parlay::num_workers()!=1) return 1;
   std::string mode=argv[1];
   int n,w;
   std::cin>>n>>w;
@@ -74,6 +84,10 @@ int main(int argc,char**argv){
         }
         fresh->list_contraction(false);
         for(auto [a,b]:queries) answers.push_back(fresh->query(a,b));
+        if(audit) for(int u=0;u<n;u++){
+          int d=fresh->D[u];
+          answers.insert(answers.end(),{d,fresh->L(d,u),fresh->R(d,u),fresh->P(d,u)});
+        }
       }else
 #endif
       if(seq){

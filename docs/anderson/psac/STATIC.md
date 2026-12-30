@@ -24,3 +24,50 @@ cargo build --locked --release --example anderson_splice --example anderson_rake
 taskset -c 2 python3 -B "$p/static_replay.py" target/release/examples/anderson_splice "$out/splice"
 taskset -c 2 python3 -B "$p/static_replay.py" --tree target/release/examples/anderson_rake "$out/roots"
 ```
+
+## Varying the number of list nodes
+
+Use the same host, flags, upstream revision and two builds as above. Recompile
+splice.cpp with STATIC_REPLAY to enable the masks and audit commands. The
+[Demanded contraction](../../../examples/anderson_splice/rounds.rs) uses
+one input cell per node and memoizes the surviving neighbours and gap sum at
+each requested round. It uses the original endpoint query. The prefix and
+suffix chains remain separate programs. Every process receives the same
+shuffles. Changes in block width preserve the byte positions of every cut,
+join and query boundary, including the fixed prefix endpoint.
+
+The new runner first checks both builds and all 33 observations on lists
+of 16, 64, 256 and 1,024 nodes. It compares every exit round, left and right
+neighbour, and sum between neighbours at exit against the static C++ kernel.
+It separately checks all timed answers against the Python history. A query
+count of zero denotes a single prefix. A positive count denotes that many
+arbitrary ranges. All timed programs include construction of the block
+weights at step zero. In subsequent steps all reuse the immutable weights.
+
+Run after the build commands above, with the same p and out variables.
+
+```bash
+ulimit -s 524288
+rust=target/release/examples/anderson_splice
+taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" scale
+(ulimit -v 9542041
+ taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" large)
+ADAPTON_COUNT_LIST=1 cargo build --locked --release --example anderson_splice
+taskset -c 3 python3 -B "$p/list_scale.py" "$rust" "$out/splice" work
+cargo build --locked --release --example anderson_splice
+```
+
+The scale sweep uses five shuffled trials at each point on CPU 2. The large
+extension also uses CPU 2 and a process address-space limit in KiB. All
+studies keep the payload at 1 MiB. Only the prefix and 1,024-range cases
+continue beyond 65,536 nodes. We stop timing the recursive chains there
+because their depth grows with list length. We omit PSAC++ at 1,048,576
+nodes. Its 177 rows of 48-byte node records and 128-byte occupancy records
+per 30 nodes would require about 9 GiB before trace allocation. These
+limits are experimental choices. They do not establish engine limits.
+
+The work build records a single deterministic replay on CPU 3. It counts
+calls to the prefix or suffix thunk body and to the contraction transition
+body, including first evaluations. It excludes lookups, exit queries, graph
+maintenance and allocation. These units describe how the two programs scale.
+They have different costs. The timing binary compiles the increments out.
