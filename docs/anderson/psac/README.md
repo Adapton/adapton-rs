@@ -80,3 +80,38 @@ phases. Region has no separate collection pass. Repair excludes GC in
 the phase table. Cross-over is the first strict lead over that system’s
 Fresh at every remaining prefix, comparing pointwise median totals
 including collection. Charged adds pre once per trial before the median.
+
+## First-use attribution
+
+[All medians and ranges](first_use.md) · [Process samples](first_use.csv) · [Runner](first_use.py)
+
+![First-use allocation and charged cross-over](first-use.png)
+
+The 16-byte summary triggers indirect storage in [PSAC++ AnyMod](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/types.hpp#L222-L232).
+The [indirect constructor](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/types.hpp#L172-L188)
+uses Parlay p_malloc. Its first call initializes the [default allocator](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/parlay/alloc.h#L194-L213).
+Each small bucket [reserves and links lists](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/parlay/block_allocator.h#L105-L141) for at least 16 hardware slots even on one scheduler worker. This explains why touching only the sequential and parallel node pools failed to prime the graph.
+
+Three builds use unchanged pinned headers. Wide uses the original flags and two uint64_t fields. Matched keeps the wide summary and also defines DNDEBUG, the separate layout guard in this revision. Inline uses the matched flags and two uint32_t fields. Both fields are reduced modulo 2^30 and both builds widen before multiplication. The initial inline attempt with just NDEBUG failed the two-byte smoke test. On this compiler the inline wrapper occupied 32 bytes for a 24-byte slot. The driver now rejects incompatible inline size or alignment at compile time. Keep the build flags consistent across translation units. Compare matched with inline to isolate representation.
+
+From docs/anderson with the same work directory and pinned source as above, in Bash:
+
+```sh
+flags=(-std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include")
+for mode in wide matched inline; do
+  extra=()
+  if [ "$mode" != wide ]; then extra+=(-DDNDEBUG); fi
+  if [ "$mode" = inline ]; then extra+=(-DINLINE_SUMMARY); fi
+  g++ -DFIRST_USE "${extra[@]}" "${flags[@]}" psac/blocks.cpp -latomic -o "$work/first-$mode"
+  g++ -DCHECK_WORK "${extra[@]}" "${flags[@]}" psac/blocks.cpp -latomic -o "$work/work-$mode"
+  taskset -c 2 python3 -B psac/check_work.py "$work/work-$mode"
+done
+(cd psac && taskset -c 2 python3 -B first_use.py "$work/first-wide" "$work/first-matched" "$work/first-inline")
+python3 -B plot_first_use.py > psac/first_use.md
+```
+
+Measured 29 December 2026 on AC, CPU 2, performance profile and energy preference, GCC 13.3.0, one worker and one Linux thread. List and filter use the single-edit histories above, 1,048,576 bytes, 1,024-byte blocks, 16 changes and 16 inverse edits. For each client, seven repetitions shuffle all 21 combinations of build and condition (seed 4002). Each uses a new process. Fresh scans the input. Cold runs the graph with no prelude. Other conditions first touch the two node pools, run a one-leaf graph, construct a single type-erased summary modifiable, run a two-leaf graph or initialize only Parlay’s default allocator. This last diagnostic uses an internal entry point of the pinned source.
+
+Check every fingerprint against a sequential scan and the power field against 257 raised to the surviving length modulo 2^30. The separate CHECK_WORK runs compare propagation counts. Startup includes editor setup, eager graph evaluation, final read and any prelude. The phase bars stack individual medians. The table computes charged totals before taking medians. Cross-over uses pointwise cumulative medians against the same binary’s Fresh and includes collection after repairs. The lower figure uses matched and inline binaries. First lead and sustained lead are strict through edit 32.
+
+Step zero carries initial phase fields, repeated for context on later rows. Times are ns. The minor fault counts surround the prelude and the input reset, editor setup and first graph result, respectively. Fresh has no graph phase. GNU time reports peak process RSS in KiB. Wall time includes launch, input, printing, teardown and the time wrapper. Neither is a measurement of graph storage alone. The result applies to the pinned Parlay allocator and this client, which first uses it for an intermediate summary. Costs outside the graph timer remain even for Fresh.

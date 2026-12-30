@@ -10,7 +10,27 @@
 #include <vector>
 #include <psac/psac.hpp>
 
+#ifdef FIRST_USE
+#include <sys/resource.h>
+static long faults() {
+  rusage r{};
+  if(getrusage(RUSAGE_SELF,&r)!=0) std::abort();
+  return r.ru_minflt;
+}
+#endif
+
+// Both fields are residues modulo 2^30. Keep the arithmetic wide in both builds.
+#ifdef INLINE_SUMMARY
+using Answer = std::pair<uint32_t,uint32_t>;
+static_assert(sizeof(Answer)==8);
+// Check the complete wrapper against the pinned library's inline storage.
+// Its debug layout can exceed the slot even when the payload fits.
+static_assert(sizeof(psac::AnyModInline<Answer>)<=sizeof(psac::AnyMod::storage));
+static_assert(alignof(psac::AnyModInline<Answer>)<=alignof(psac::AnyMod));
+#else
 using Answer = std::pair<uint64_t,uint64_t>;
+static_assert(sizeof(Answer)==16);
+#endif
 using Block = psac::Mod<std::string>;
 constexpr uint64_t mask = (1ULL << 30) - 1;
 
@@ -36,7 +56,7 @@ Answer combine(Answer x, Answer y) {
 #ifdef CHECK_WORK
   ++join_count;
 #endif
-  return {(x.first*y.second+y.first)&mask, (x.second*y.second)&mask};
+  return {(uint64_t(x.first)*y.second+y.first)&mask, (uint64_t(x.second)*y.second)&mask};
 }
 
 psac_function(tree, Block* a, size_t n, int limit, psac::Mod<Answer>* out) {
@@ -88,6 +108,9 @@ int main(int argc,char** argv) {
   using Clock=std::chrono::steady_clock;
   auto ns=[](auto t){return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-t).count();};
   int64_t pre=0, setup=0, build=0, read=0;
+#ifdef FIRST_USE
+  long before=faults();
+#endif
   if(probe) {
     auto t=Clock::now();
     if(mode=="prime-tiny") {
@@ -100,10 +123,26 @@ int main(int argc,char** argv) {
     } else if(mode=="prime-pool") {
       parlay::type_allocator<psac::SNode>::free(parlay::type_allocator<psac::SNode>::alloc());
       parlay::type_allocator<psac::PNode>::free(parlay::type_allocator<psac::PNode>::alloc());
+#ifdef FIRST_USE
+    } else if(mode=="prime-default") {
+      (void)parlay::internal::get_default_allocator();
+    } else if(mode=="prime-mod") {
+      psac::AnyMod m{psac::type_tag<Answer>{}};
+      if(m.is_inline<Answer>() != (sizeof(Answer)<=8)) return 5;
+    } else if(mode=="prime-leaf") {
+      Block input;
+      psac_write(&input,std::string("a"));
+      psac::Mod<Answer> out;
+      auto leaf=psac_run(tree,&input,1,limit,&out);
+      if(out.value!=reduce_block("a",limit)) return 4;
+#endif
     } else if(mode!="prime-cold" && mode!="prime-fresh") return 2;
-    if(mode=="prime-tiny" || mode=="prime-pool") pre=ns(t);
+    if(mode!="prime-cold" && mode!="prime-fresh") pre=ns(t);
     mode=mode=="prime-fresh" ? "fresh" : "adapter";
   }
+#ifdef FIRST_USE
+  long primed=faults(), built=primed;
+#endif
   const std::string initial=data;
   for (int run=0;run<(probe?1:2);run++) {
     data=initial;
@@ -145,6 +184,9 @@ int main(int argc,char** argv) {
       if(probe) build=ns(start)-setup;
       sample(root.value);
       if(probe) read=times[0]-setup-build;
+#ifdef FIRST_USE
+      built=faults();
+#endif
       for(size_t i=0;i<edits.size();i+=batch) {
         start=Clock::now();
         if(api) {
@@ -176,6 +218,9 @@ int main(int argc,char** argv) {
     for(size_t i=0;i<times.size();i++) {
       std::cout<<times[i]<<","<<answers[i].first<<","<<cleanup[i];
       if(probe) std::cout<<","<<pre<<","<<setup<<","<<build<<","<<read;
+#ifdef FIRST_USE
+      std::cout<<","<<answers[i].second<<","<<primed-before<<","<<built-primed;
+#endif
       std::cout<<"\n";
     }
     if (!check_threads()) return 3;
