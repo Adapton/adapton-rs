@@ -223,3 +223,36 @@ python3 -B plot_bst.py > psac/bst.md
 ```
 
 We repeated the entire sweep because system load varied during the [first sweep](bst-first.md) ([raw data](bst-first.csv)). The plots and main tables use the repeat. Both use the same seed and each has five trials. The first sweep’s tables can be reproduced by supplying bst-first.csv as the optional argument to plot_bst.py. Both sweeps used a shared machine. Exact width rankings can change, especially for close timings.
+
+## Component roots after cuts and links
+
+[Tables](roots.md) · [Head-to-head trials](roots.csv) · [Matched comb trials](roots-controls.csv) · [Generator and oracle](roots.py) · [C++](roots.cpp) · [Demanded](../../../examples/anderson_roots.rs)
+
+Daniel Anderson’s [dissertation](https://csd-web-01.andrew.cmu.edu/sites/default/files/phd-thesis/CMU-CS-23-120.pdf) motivates this structural experiment. The [upstream driver](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_treecontraction.cpp) cuts and reconnects pieces. We keep eight components and swap two equal-depth subtrees at a time. The pinned [DynamicTree](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/treecontraction.hpp) supports find_rep. Its path and subtree aggregates are commented out.
+
+Each forest contains either eight combs (one pendant per spine vertex) or eight shallow binary heaps. Start with one designated tip per component. Pick two of these tips and walk up the same number of edges from each. Cut both incoming edges, exchange the parents and link. The two selected tips trade components. Repeat 16 times, then undo in reverse order. Each observation queries all eight tips, optionally adding 248 other leaves fixed for the session. The Python oracle labels descendants from every root, checks forest coverage, degree, changed tips and exact restoration, then compares every returned ID before recording a position-weighted sum. The two query counts share all edits.
+
+- PSAC++ uses the original degree-two DynamicTree, batch_cut, batch_link, one update per swap and find_rep per query. The constructor samples coins before we set the contraction seed to 4010. Measured collection is included. The graph covers the entire forest. The per-vertex, per-round allocation was the reason to stop this comparison at 65,536 vertices.
+- Fresh in each language keeps a parent array and walks to the root for each query.
+- Demanded jumps use cells for parent links. A deterministic rank from the vertex ID sets cluster boundaries. At base rank 4 or 8 the thunk follows links until it finds a vertex of sufficient rank or a root. Higher levels memoize sequences of lower-level jumps. Rank 33 stops only at a root. This computes demanded ancestor paths and does not maintain the upstream contraction.
+- Demanded comb is a specialized rake and compress calculation. Rake each immutable pendant into its spine vertex. For each depth, an eight-entry map identifies which spine contains each parent. Compress consecutive layers by composing these maps. The swap changes two entries at one depth. Publish one changed block and force the summaries needed for each requested prefix, walking the residual partial block directly. The hierarchy has fixed boundaries and assumes equal-depth swaps. We test 16, 64 and 256 layers per block.
+
+![Speedup over fresh parent walks](roots-speedup.png)
+![Cross-over against fresh parent walks](roots-crossover.png)
+
+The separate comb sweep uses 64 layers per block through 1,048,576 vertices. Rebuild and manual repair use a flat array with the same composition, query traversal and block partition as Demanded. Rebuild recomputes every block and join from the updated layers. Manual repair recomputes just the changed block and its ancestors. Both reuse the allocated array. Demanded uses its trace to discover affected summaries. The denominator in each plotted speedup is the repair policy’s time. The numerator is the rebuild time. The parent walk is included in the tables.
+
+![Speedup over full contraction rebuild](roots-control-speedup.png)
+![Cross-over against full contraction rebuild](roots-control-crossover.png)
+
+For each policy a new process starts from an initial parent array. Startup includes representation construction and the initial queries. Each subsequent step includes changing the representation, repair and all queries. Timers exclude edit selection, decoding, output, checking and teardown. Five repetitions of one history per size and shape. Seeds 4011 + vertex count for swaps and 4012 + vertex count for extra leaves. Execution order shuffled with 4013 and 4014. Measured 29 December 2026 on AC performance profile, Intel i7-1165G7 CPU 2, one Parlay worker, GCC 13.3.0, rustc 1.91.1, library base e951e55 and PSAC++ 2bb497ff. From repo root using the pinned checkout above run
+
+```bash
+cargo build --release --locked --example anderson_roots
+driver="$PWD/target/release/examples/anderson_roots"
+cd docs/anderson
+g++ -DDNDEBUG -std=c++17 -O3 -DNDEBUG -DMCX16 -mcx16 -pthread -isystem "$work/psac/include" psac/roots.cpp -latomic -o "$work/roots"
+(cd psac && taskset -c 2 python3 -B roots.py "$driver" "$work/roots")
+(cd psac && taskset -c 2 python3 -B roots.py "$driver" --controls)
+python3 -B plot_roots.py > psac/roots.md
+```
