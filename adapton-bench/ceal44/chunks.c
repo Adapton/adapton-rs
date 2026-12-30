@@ -11,9 +11,12 @@ static Chunk *allocate_chunk(long n) {
     p->size = n;
     return p;
 }
+static uint64_t prefix;
 static long k, head_id, next_id, copies, cuts;
 static Chunk **initial;
 static long prepare(long n) {
+    const char *s = getenv("SYMBOL44");
+    prefix = s ? strtoull(s, NULL, 10) << 32 : 0;
     initial = calloc(n, sizeof(*initial));
     if (!initial) abort();
     head_id = 1;
@@ -21,7 +24,7 @@ static long prepare(long n) {
     long count = 0;
     for (long i = 0; i < n;) {
         long j = i+1;
-        while (j < n && !boundary(j+1, k)) ++j;
+        while (j < n && !boundary(prefix | (j+1), k)) ++j;
         Chunk *p = allocate_chunk(j-i);
         for (long a = i; a < j; ++a) p->data[a-i] = input[a];
         initial[count++] = p;
@@ -30,7 +33,7 @@ static long prepare(long n) {
     return count;
 }
 long __wrap_random_long(void) { return (long)initial[pos++]; }
-long new_leaf(void) { return boundary(head_id, k); }
+long new_leaf(void) { return boundary(prefix | head_id, k); }
 long push_chunk(long old) {
     Chunk *p = (Chunk *)old;
     long n = p ? p->size : 0;

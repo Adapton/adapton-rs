@@ -168,6 +168,9 @@ fn sum(t: &Tree<Chunk>) -> i64 {
     level_tree::reduce(t, &0, |_, xs| xs.iter().map(|v| v.1).sum(), |_, a, b| a + b)
 }
 fn main() {
+    // The lower word is the permanent creation index. Zero replays the original.
+    let prefix = std::env::var("SYMBOL44").map_or(0, |x| x.parse::<u32>().unwrap()) as u64;
+    let name = |index: usize| Symbol::nat((prefix << 32) | u32::try_from(index).unwrap() as u64);
     let args: Vec<_> = std::env::args().collect();
     let n: usize = args[1].parse().unwrap();
     let edits: usize = args[2].parse().unwrap();
@@ -207,12 +210,8 @@ fn main() {
             reset_stats()
         }
         let start = Instant::now();
-        let items = || {
-            xs.iter()
-                .enumerate()
-                .map(|(j, x)| (Symbol::nat(j as u64 + 1), *x))
-        };
-        let id = || Symbol::nat((n + i) as u64);
+        let items = || xs.iter().enumerate().map(|(j, x)| (name(j + 1), *x));
+        let id = || name(n + i);
         let value = match mode {
             "fresh" => {
                 if i == 0 {

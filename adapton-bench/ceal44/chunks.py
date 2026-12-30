@@ -45,8 +45,8 @@ patch('host.c','long __wrap_random_long(void) { return input[pos++]; }',(here/'c
 patch('host.c','if (argc != 3 && argc != 4) return 1;', '''if (argc != 5 && argc != 6) return 1;
     k = atol(argv[3]);
     long edits = atol(argv[4]);
-    if (atol(argv[1]) < 1 || edits < 0 || edits > 2048) return 1;''')
-patch('host.c','[129]', '[2049]',2)
+    if (atol(argv[1]) < 1 || edits < 0 || edits > 32768) return 1;''')
+patch('host.c','[129]', '[32769]',2)
 patch('host.c','<= 16','<= edits',2)
 patch('host.c','argc == 4','argc == 6',2)
 patch('host.c','cealtesthook_input_generate(n);','long leaves = prepare(n); cealtesthook_input_generate(leaves);')

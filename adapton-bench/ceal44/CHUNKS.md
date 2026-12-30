@@ -17,3 +17,28 @@ For generated function entry counts, run from ceal/chunks-filter with K = 4, 7, 
     N44=100000 taskset -c 3 python3 ../../adapton-rs/adapton-bench/ceal44/entries.py "$K" 512 verify > "entries-$K.csv"
 
 Rows are initial demand then edits in order. The columns count entries to the generated recursive filter and balance functions. A continuation may execute leaf work without entering either function. The run logs initial input leaves, new leaves and copied input values on stderr. The driver never reads input element counts after initialization. Cached element counts are for the filtered answer only.
+
+## Symbol histories
+
+Use the same build and CPU pinning as above. Run
+`taskset -c 2 python3 adapton-bench/ceal44/symbols.py ../symbols44`.
+The high 32 bits of each natural symbol are SYMBOL44, default zero. Keep the low word as the creation index. The first two insertions use indices 100001 and 100002. The boundary test uses old heads 1 and 100001. Values and answers stay fixed at seed 12345. Run prefixes 100 through 115 at K7 and K10 plus Fresh in rotating order for each workload. Extend K10 filter for the first four prefixes to 32768 edits as separate sessions. Use history.rs linked against the same release rlib to enumerate predicted K10 edits independently of timing. Long CEAL processes retain arrays for their full lifetime.
+
+Run the structural checks from adapton-rs after building the chunk clients.
+The entries binary records recursive entries in generated CEAL C and checks
+the output length after each edit. Values are verified by symbols.py separately.
+
+    rustc --edition=2021 -O -L target/release/deps --extern adapton_rs="$(ls target/release/deps/libadapton_rs-*.rlib | head -1)" adapton-bench/ceal44/history.rs -o ../history44
+    ../history44 > ../cuts44
+    mkdir ../symcounts44
+    (cd ../ceal/chunks-filter && N44=100000 SYMBOL44=100 python3 ../../adapton-rs/adapton-bench/ceal44/entries.py 10 2 >/dev/null)
+    for s in {100..115}; do
+        n=512
+        if [ "$s" -lt 104 ]; then n=32768; fi
+        SYMBOL44=$s taskset -c 3 ../ceal/chunks-filter/entries 100000 12345 10 "$n" > "../symcounts44/$s.csv"
+    done
+    python3 adapton-bench/ceal44/events.py ../cuts44 ../symcounts44 > events.json
+
+Each event gives the edit index, filter entries and balance entries.
+Missing edits have zero entries in both functions. Predictions use symbol
+levels alone. The checker compares every predicted edit with the observed trace.
