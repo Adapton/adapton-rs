@@ -115,3 +115,29 @@ Measured 29 December 2026 on AC, CPU 2, performance profile and energy preferenc
 Check every fingerprint against a sequential scan and the power field against 257 raised to the surviving length modulo 2^30. The separate CHECK_WORK runs compare propagation counts. Startup includes editor setup, eager graph evaluation, final read and any prelude. The phase bars stack individual medians. The table computes charged totals before taking medians. Cross-over uses pointwise cumulative medians against the same binary’s Fresh and includes collection after repairs. The lower figure uses matched and inline binaries. First lead and sustained lead are strict through edit 32.
 
 Step zero carries initial phase fields, repeated for context on later rows. Times are ns. The minor fault counts surround the prelude and the input reset, editor setup and first graph result, respectively. Fresh has no graph phase. GNU time reports peak process RSS in KiB. Wall time includes launch, input, printing, teardown and the time wrapper. Neither is a measurement of graph storage alone. The result applies to the pinned Parlay allocator and this client, which first uses it for an intermediate summary. Costs outside the graph timer remain even for Fresh.
+
+## One worker with inline PSAC++ summaries
+
+[Five-trial tables and paired counts](inline.md) · [Raw observations](inline.csv)
+
+Repeat the setup above through the first-use flags, using the same driver and pinned headers. From docs/anderson run
+
+```bash
+g++ -DINLINE_SUMMARY -DDNDEBUG "${flags[@]}" psac/blocks.cpp -latomic -o "$work/inline"
+(cd psac && taskset -c 2 python3 -B run.py "$driver" "$work/inline" --inline)
+python3 -B plot_psac.py --inline > psac/inline.md
+```
+
+29 December 2026, Intel i7-1165G7, AC performance profile, CPU 2, one worker, GCC 13.3.0 and rustc 1.91.1 locked release at b6f2e77. Five repetitions shuffle nine policies per cell with seed 4003. Each repeats the same edit history. C++ stores two 30-bit quantities in two 32-bit fields. Rust retains two 64-bit fields. All 77,220 answers matched the original histories. Use the matched first-use experiment above to isolate representation costs.
+
+![Cross-over](inline-crossover.png)
+
+At 1M both per-write PSAC++ and Standing Region recoup startup at edit one for both single-edit histories. Demanded does so at edit two.
+
+![Speedup](inline-speedup.png)
+
+Each curve uses its own language’s Fresh scan. Compare absolute repair times across clients.
+
+![Batch repair](inline-batches.png)
+
+At 1M the Standing block API beats the C++ editor in all five clustered trials for each workload. With spread writes PSAC++ wins all five list trials and Standing wins all five filter trials. These are fixed reductions and repeated timings of one history per cell.

@@ -1,5 +1,6 @@
 """Run from docs/anderson. Plot the one-worker comparison and produce Markdown."""
-import csv
+import csv,sys
+inline = "--inline" in sys.argv
 from collections import defaultdict
 from itertools import accumulate
 from math import log10,ceil,floor
@@ -13,7 +14,7 @@ legend = ['PSAC++','Demanded','Region','PSAC++ + buffer','Standing block API']
 colors = ['#7546a2',orange,'#437ca9','#c62263',teal]
 samples=defaultdict(list)
 controls=defaultdict(list)
-with open('psac/samples.csv') as f:
+with open('psac/inline.csv' if inline else 'psac/samples.csv') as f:
     for r in csv.DictReader(f):
         key=(r['case'],int(r['n']),r['layout'])
         policy=r['port'],r['mode']
@@ -24,7 +25,7 @@ with open('psac/samples.csv') as f:
         controls[index].append(ns)
 
 def rows(k,p,run=1,raw=False):
-    trial=[(controls if raw else samples)[k,p,run,t] for t in range(3)]
+    trial=[(controls if raw else samples)[k,p,run,t] for t in range(5 if inline else 3)]
     assert all(len(r)==33 for r in trial),(k,p,run)
     return trial
 
@@ -67,6 +68,12 @@ for plot in ['speedup','crossover','batches']:
     label(42,52,'Cross-over' if crossplot else ('Repair time' if batch else 'Speedup'),34,weight=700)
     label(42,89,'Single edits at 1M · cumulative milliseconds including startup' if crossplot else
           ('256 writes · microseconds per batch · lower is better' if batch else 'Fresh / repair by language · higher is better'),20)
+    if inline and plot=='speedup':
+        parts[0]=parts[0].replace('930','1020')
+        for center,top,bottom in [(355,'C++ Fresh time','PSAC++ repair time'),(1030,'Rust Fresh time','Adapton repair time')]:
+            label(center,132,top,23,'middle',weight=700)
+            path([(center-155,144),(center+155,144)],ink,2)
+            label(center,173,bottom,23,'middle',weight=700)
     keys=lines if batch else (lines[:3] if crossplot else [])
     if crossplot:
         keys=[('cpp','fresh'),('rs','fresh')]+keys
@@ -80,6 +87,8 @@ for plot in ['speedup','crossover','batches']:
     for j in range(4):
         c=cases[j//2]
         x,y=110+675*(j%2),173+378*(j//2)
+        if inline and plot=='speedup':
+            y+=90
         l=('cluster' if j%2==0 else 'spread') if batch else 'single'
         ns=sizes[1:] if batch else sizes
         desc=('first build' if j%2==0 else 'second build') if crossplot else (l if batch else ('single edit' if j%2==0 else '256 clustered writes'))
@@ -118,5 +127,17 @@ for plot in ['speedup','crossover','batches']:
             if not crossplot:
                 for a,b in points:
                     dot(a,b,col)
-    label(42,905,'One worker · width 1,024 · PSAC++ collection included · '+('edit 0 is startup' if crossplot else 'second build · log scale · binary K and M'),17)
-    save('psac/'+plot)
+    label(42,995 if inline and plot=='speedup' else 905,'One worker · width 1,024 · PSAC++ collection included · '+('edit 0 is startup' if crossplot else 'second build · log scale · binary K and M'),17)
+    save(('psac/inline-' if inline else 'psac/')+plot)
+
+if inline:
+    print('\n## Paired repair comparisons at 1M\n')
+    print('Trials where Adapton took less time over 32 repairs on the second graph, out of five. Both per-write columns compare with PSAC++ publishing each write. Editors compare the Standing block API with our C++ buffer.\n')
+    print('| Client | Layout | Demanded | Standing Region | Editors |')
+    print('|---|---|---:|---:|---:|')
+    for c in cases:
+        for layout in ['single','cluster','spread']:
+            k=c,sizes[-1],layout
+            def wins(rs,cpp):
+                return sum(a<b for a,b in zip(repairs(k,('rs',rs)),repairs(k,('cpp',cpp))))
+            print(f'| {c} | {layout} | {wins("direct","direct")} | {wins("region","direct")} | {wins("adapter","adapter")} |')
