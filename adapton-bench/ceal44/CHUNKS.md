@@ -78,3 +78,10 @@ processes and count thunk bodies and signals separately at 100000 inputs.
 Keep the two runs for each prefix together when computing paired ratios.
 Verify every ordered result and sum. A driver with no API option still
 uses the original memo call. Registration teardown is outside timing.
+
+Run `taskset -c 3 python3 adapton-bench/ceal44/audit.py > audit44.jsonl`
+for a separate build with diagnostic output, using the release dependencies
+from the same checkout. Each line gives sums in Demanded and Standing and
+the minimum and maximum pointwise difference (Standing minus Demanded).
+The columns are index, result, forces, misses, reevaluations, edge signals,
+reuses and repair checks. Include construction and all edits.
