@@ -4,6 +4,9 @@
 #include <memory>
 #include <numeric>
 #include <psac/examples/listcontraction.hpp>
+#ifdef STATIC_REPLAY
+#include "static_list.hpp"
+#endif
 int main(int argc,char**argv){
   const bool ranges=argc==3 && std::string(argv[2])=="--ranges";
   if((argc!=2 && !ranges) || parlay::num_workers()!=1) return 1;
@@ -15,6 +18,9 @@ int main(int argc,char**argv){
   for(int run=0;run<2;run++){
     std::vector<int> sums,next;
     std::unique_ptr<DynamicSequence> seq;
+#ifdef STATIC_REPLAY
+    std::unique_ptr<Seq> fresh;
+#endif
     using Clock=std::chrono::steady_clock;
     std::vector<std::pair<std::vector<int>,long long>> out;
     auto sum=[&](int i){return std::accumulate(bytes.begin()+i*w,bytes.begin()+(i+1)*w,0);};
@@ -39,6 +45,13 @@ int main(int argc,char**argv){
       auto t=Clock::now();
       if(!step){
         if(mode!="fresh") for(int i=0;i<n;i++) sums.push_back(sum(i));
+#ifdef STATIC_REPLAY
+        if(mode=="seq"){
+          fresh=std::make_unique<Seq>(sums);
+          std::mt19937 gen(4004);
+          for(auto& x:fresh->randomness) x=gen()>>1;
+        }else
+#endif
         if(mode=="psac"){
           seq=std::make_unique<DynamicSequence>(sums);
           std::mt19937 gen(4004);
@@ -49,6 +62,20 @@ int main(int argc,char**argv){
           std::iota(next.begin(),next.end(),1);
         }
       }
+#ifdef STATIC_REPLAY
+      if(fresh){
+        for(int u:cuts){
+          fresh->L(0,fresh->R(0,u))=-1;
+          fresh->R(0,u)=-1;
+        }
+        for(auto [u,v]:joins){
+          fresh->R(0,u)=v;
+          fresh->L(0,v)=u;
+        }
+        fresh->list_contraction(false);
+        for(auto [a,b]:queries) answers.push_back(fresh->query(a,b));
+      }else
+#endif
       if(seq){
         if(step){
           seq->batch_split(cuts);
