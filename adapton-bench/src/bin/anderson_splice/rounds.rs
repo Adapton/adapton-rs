@@ -63,7 +63,7 @@ fn advance(&(v, r): &(usize, usize)) -> Option<Node> {
     let mut x = state(v, r - 1)?;
     let mask = MASKS.get().unwrap()[r - 1];
     // The build bit is outside the vertex bits used by the coin toss.
-    let heads = |i: usize| (mask & i & ((1 << 24) - 1)).count_ones() % 2 == 0;
+    let heads = |i: usize| (mask & i & ((1 << 24) - 1)).count_ones().is_multiple_of(2);
     let (l, h) = (x.left, x.right);
     if (l == END && h == END) || (h != END && heads(v) && !heads(h)) {
         return None;

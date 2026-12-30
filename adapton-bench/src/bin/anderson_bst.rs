@@ -1,4 +1,18 @@
-//! Leaf splits and their inverses. See docs/anderson/psac/README.md.
+//! What happens to a saved aggregate when insertion splits a full leaf?
+//!
+//! Insert odd keys into distinct full leaves of a search tree of even keys.
+//! The selected pivot separates two new leaves. Undo removes the inserted
+//! keys and rejoins leaves. The client requests the sum of squared keys
+//! after each batch. The generator restricts the edits so the inverse is known.
+//!
+//! Each node pairs a [cell](adapton_rs::Cell) for its current shape with a
+//! [thunk](adapton_rs::Thunk) for its aggregate. A split changes the child
+//! computations that [force] reaches. The flat vector and
+//! standard ordered set are independent controls. Compare [splices](../anderson_splice/index.html)
+//! for moving links between existing nodes and [Filter](../anderson_blocks/index.html)
+//! for selecting bytes without maintaining a search tree.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     collections::BTreeSet,

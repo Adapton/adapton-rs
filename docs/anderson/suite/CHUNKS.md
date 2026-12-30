@@ -33,9 +33,9 @@ The machine, flags and timing boundaries are described in the [parent study](../
 From the repository root run
 
 ```sh
-cargo build --release --locked --example anderson_suite --example anderson_comb
-circuit="$PWD/target/release/examples/anderson_suite"
-comb="$PWD/target/release/examples/anderson_comb"
+cargo build --release --locked -p adapton-bench --bin anderson_suite --bin anderson_comb
+circuit="$PWD/target/release/anderson_suite"
+comb="$PWD/target/release/anderson_comb"
 cd docs/anderson
 (cd suite && taskset -c 2 python3 -B comb_chunks.py "$circuit" "$comb")
 python3 -B plot_comb.py > suite/comb-results.md

@@ -38,11 +38,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build and replay local benchmark histories
         run: |
-          cargo build --locked --release \
-            --example anderson --example anderson_suite --example anderson_comb \
-            --example anderson_blocks --example anderson_forest --example anderson_trees \
-            --example anderson_bst --example anderson_splice --example anderson_roots --example anderson_rake
+          cargo build --locked --release -p adapton-bench --bins
           python3 -B docs/anderson/ci.py
+      - name: Check workload documentation
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
+      - name: Lint the benchmark drivers
+        run: cargo clippy --locked -p adapton-bench --all-targets -- -D warnings
 
   correctness:
     runs-on: ubuntu-latest

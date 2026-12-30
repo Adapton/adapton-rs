@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "adapton-bench"
+version = "0.0.0"
+dependencies = [
+ "adapton-rs",
+]
+
+[[package]]
 name = "adapton-rs"
 version = "0.4.1"
 dependencies = [

@@ -3,10 +3,7 @@
 Build the drivers from the current checkout and replay the histories from the repository root.
 
 ```sh
-cargo build --locked --release \
-  --example anderson --example anderson_suite --example anderson_comb \
-  --example anderson_blocks --example anderson_forest --example anderson_trees \
-  --example anderson_bst --example anderson_splice --example anderson_roots --example anderson_rake
+cargo build --locked --release -p adapton-bench --bins
 python3 -B docs/anderson/ci.py
 ```
 

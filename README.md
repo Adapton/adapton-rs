@@ -1,6 +1,6 @@
 # adapton-rs
 
-[Run the type checker and explore the experiment drivers](EXAMPLES.md)
+[Run the type checker and explore the experiment drivers](EXAMPLES.md) · [Benchmark workloads and replay](docs/anderson/README.md)
 
 Adapton is a Rust library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
 

@@ -54,8 +54,8 @@ For the million-spine deterministic trace at width 1,024, shared rounds read 4,3
 Use the [parent study’s toolchains and host setup](../README.md). Measurements used CPU 2, AC power and the powersave governor. The shared machine’s load varied. Small timing differences should be interpreted cautiously. From the repository root run
 
 ```sh
-cargo build --release --locked --example anderson_forest
-driver="$PWD/target/release/examples/anderson_forest"
+cargo build --release --locked -p adapton-bench --bin anderson_forest
+driver="$PWD/target/release/anderson_forest"
 cd docs/anderson
 (cd forest && taskset -c 2 python3 -B run.py "$driver")
 python3 -B plot_forest.py > forest/results.md

@@ -1,4 +1,18 @@
-//! Binary forest rake and compress. See docs/anderson/psac.
+//! How much of a tree contraction survives an unequal-depth swap?
+//!
+//! A round removes leaves and shortens selected paths. Fixed coin masks let
+//! the same choice recur after an edit whenever its neighborhood survives.
+//! A root query follows the parents recorded when vertices leave the contraction.
+//! The audit can also inspect removal rounds and parents for unqueried vertices.
+//!
+//! [Named cells](adapton_rs::cell_at) store the initial neighborhood. The
+//! driver calls [memo] with a vertex and round identity.
+//! An edit can change which neighbors the next round reads. A full rebuild
+//! and a parent walk answer different baseline questions. Compare the
+//! [equal-depth version](../anderson_roots/index.html) for a restricted edit
+//! that preserves the layers of a comb.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{
     io::{self, Read},

@@ -20,16 +20,16 @@ python3 -B "$p/static_source.py" "$PSAC" "$out"
 for name in splice roots; do
   g++ -std=c++17 -O3 -DNDEBUG -DDNDEBUG -DMCX16 -mcx16 -pthread -DSTATIC_REPLAY -I"$out" -isystem "$PSAC/include" "$p/$name.cpp" -latomic -o "$out/$name"
 done
-cargo build --locked --release --example anderson_splice --example anderson_rake
-taskset -c 2 python3 -B "$p/static_replay.py" target/release/examples/anderson_splice "$out/splice"
-taskset -c 2 python3 -B "$p/static_replay.py" --tree target/release/examples/anderson_rake "$out/roots"
+cargo build --locked --release -p adapton-bench --bin anderson_splice --bin anderson_rake
+taskset -c 2 python3 -B "$p/static_replay.py" target/release/anderson_splice "$out/splice"
+taskset -c 2 python3 -B "$p/static_replay.py" --tree target/release/anderson_rake "$out/roots"
 ```
 
 ## Varying the number of list nodes
 
 Use the same host, flags, upstream revision and two builds as above. Recompile
 splice.cpp with STATIC_REPLAY to enable the masks and audit commands. The
-[Demanded contraction](../../../examples/anderson_splice/rounds.rs) uses
+[Demanded contraction](../../../adapton-bench/src/bin/anderson_splice/rounds.rs) uses
 one input cell per node and memoizes the surviving neighbours and gap sum at
 each requested round. It uses the original endpoint query. The prefix and
 suffix chains remain separate programs. Every process receives the same
@@ -48,14 +48,14 @@ Run after the build commands above, with the same p and out variables.
 
 ```bash
 ulimit -s 524288
-rust=target/release/examples/anderson_splice
+rust=target/release/anderson_splice
 taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" scale
 (ulimit -v 9542041
  taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" large)
 taskset -c 2 python3 -B "$p/list_scale.py" "$rust" "$out/splice" fixed
-ADAPTON_COUNT_LIST=1 cargo build --locked --release --example anderson_splice
+ADAPTON_COUNT_LIST=1 cargo build --locked --release -p adapton-bench --bin anderson_splice
 taskset -c 3 python3 -B "$p/list_scale.py" "$rust" "$out/splice" work
-cargo build --locked --release --example anderson_splice
+cargo build --locked --release -p adapton-bench --bin anderson_splice
 ```
 
 The scale sweep uses five shuffled trials at each point on CPU 2. The large

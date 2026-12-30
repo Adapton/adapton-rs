@@ -1,4 +1,20 @@
-//! Moving pieces of a linked sequence. See docs/anderson/psac.
+//! How many range queries justify keeping sums across a list shuffle?
+//!
+//! The editor cuts a list into pieces and rejoins them in a different order.
+//! Each piece contains immutable bytes. The client asks for a prefix or several
+//! inclusive ranges. A range sum can reuse the difference of two suffix sums.
+//! The rounds client instead memoizes Anderson’s list contraction by node
+//! and round. Like [tree contraction](../anderson_rake/index.html), it reads
+//! neighbours in earlier rounds and skips unchanged parts of the hierarchy.
+//!
+//! The driver stores successors in [cells](adapton_rs::Cell). Redirecting a link
+//! with [put] changes which suffix a [thunk](adapton_rs::Thunk)
+//! reads. The other clients scan bytes, walk cached block sums or rebuild a
+//! prefix index for range queries. Compare the [comb forest](../anderson_forest/index.html)
+//! for exchanges between components and [blocks](../anderson_blocks/index.html)
+//! for changing values in place.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 #[path = "anderson_splice/rounds.rs"]
 mod rounds;
 use adapton_rs::*;

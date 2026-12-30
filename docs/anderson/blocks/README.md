@@ -25,8 +25,8 @@ Measured 2026-12-29 on an Intel i7-1165G7, CPU 2, AC, powersave. Timing mode. Ru
 
 ```sh
 # Rust 1.91.1
-cargo build --release --locked --example anderson_blocks
-driver="$PWD/target/release/examples/anderson_blocks"
+cargo build --release --locked -p adapton-bench --bin anderson_blocks
+driver="$PWD/target/release/anderson_blocks"
 cd docs/anderson
 (cd blocks && taskset -c 2 python3 -B run.py "$driver")
 python3 -B plot_blocks.py > blocks/results.md

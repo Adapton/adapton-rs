@@ -1,0 +1,9 @@
+[package]
+name = "adapton-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Benchmark workloads for the local Adapton library"
+
+[dependencies]
+adapton-rs = { path = ".." }

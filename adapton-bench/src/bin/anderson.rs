@@ -1,4 +1,16 @@
-//! Sequential benchmark driver. See docs/anderson for the replay protocol.
+//! How much of a sequence must we revisit after changing one byte?
+//!
+//! In hash mode, the root returns a fingerprint of the whole byte sequence.
+//! In spell mode, each fixed-size word competes for the smallest edit distance
+//! to the target. An edit far from the best match can leave the minimum unchanged.
+//! Vary the group size to trade fewer saved nodes for more work at a changed leaf.
+//!
+//! The graph keeps groups in [cells](adapton_rs::Cell) and joins their answers with
+//! [thunks](adapton_rs::Thunk). Fresh scans the flat input. The driver implements
+//! both reductions locally. [Blocks](../anderson_blocks/index.html) adds batches
+//! and multiple observers to a similar tree.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::time::Instant;
 

@@ -1,4 +1,18 @@
-//! Structural edits on ordered rooted forests. See docs/anderson/trees.
+//! What can an ordered forest reuse when a branch moves?
+//!
+//! A subtree occupies a contiguous interval of an Euler tour. Cutting and
+//! linking change the successors at its boundaries. After each edit, a reader
+//! requests size, total weight, maximum path weight, height and a landmark
+//! subtree sum for one or more original roots. A move within one component
+//! can preserve the total while changing the height.
+//!
+//! The editor maintains tour links. [Named cells](adapton_rs::cell_at) expose
+//! the links to a reduction built with [memo]. Naming by
+//! position or by a stable tour token changes which intermediate answers survive.
+//! Compare the [comb forest](../anderson_forest/index.html) for simpler shapes
+//! and [component roots](../anderson_roots/index.html) for a cheaper query.
+//!
+//! [Workload guide](../adapton_bench/index.html)
 use adapton_rs::*;
 use std::{rc::Rc, time::Instant};
 

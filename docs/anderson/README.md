@@ -1,6 +1,20 @@
 # Sequential reuse after edits
 
-[Local benchmark histories and CI replay](HISTORIES.md)
+[Local benchmark histories and CI replay](HISTORIES.md) · [Workload guide](../../adapton-bench/src/lib.rs)
+
+The unpublished `adapton-bench` workspace member runs these workloads against the local
+`adapton-rs` library. Build the guide and open `target/doc/adapton_bench/index.html`
+to follow links from each workload to its related drivers and library primitives.
+
+```sh
+cargo doc --workspace --locked --no-deps
+cargo run --release -p adapton-bench --bin anderson -- hash 64 graph
+```
+
+The measured revisions in Reports 039–042 used Cargo examples. When reproducing
+those revisions, keep their original commands and `target/release/examples/` paths.
+On this branch, build the binaries with `-p adapton-bench --bins` and find them in
+`target/release/`. The independent consensus driver retains its own manifest and lockfile.
 
 [One-worker PSAC++ comparison](psac/README.md) · [Sequence, filter and shading chunks](blocks/README.md) · [Branching forests](trees/README.md) · [Structural edits and demand](forest/README.md) · [Chunk sizes and both objectives](CHUNKS.md) · [21 additional cases](suite/README.md) · [Case results](suite/results.md)
 
@@ -41,10 +55,10 @@ Measured 2026-12-29 on an Intel i7-1165G7, AC power, powersave governor, CPU 2. 
 Base 6ff7c5761563c0a7dcc5cef6c73de8eb5482d5b4, rustc 1.91.1, Cargo release profile.
 
 ```sh
-cargo build --release --locked --example anderson --example anderson_suite
-taskset -c 2 python3 docs/anderson/run.py target/release/examples/anderson
-taskset -c 2 python3 docs/anderson/tune.py target/release/examples/anderson
-driver="$PWD/target/release/examples/anderson_suite"
+cargo build --release --locked -p adapton-bench --bin anderson --bin anderson_suite
+taskset -c 2 python3 docs/anderson/run.py target/release/anderson
+taskset -c 2 python3 docs/anderson/tune.py target/release/anderson
+driver="$PWD/target/release/anderson_suite"
 cd docs/anderson
 (cd suite && taskset -c 2 python3 -B run.py "$driver")
 python3 -B plot.py
