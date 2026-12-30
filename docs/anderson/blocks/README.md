@@ -83,3 +83,20 @@ python3 -B plot_standing.py --publisher > blocks/publisher.md
 ```
 
 The last command uses History on a separate tiny replay and removes meta-times only after checking their order. Both native test suites also cover rejected edits, saved snapshots, two writers, an early ordinary read and 29,860 two-batch histories against a direct byte array.
+
+## Secondary demand
+
+[Matched trials and counts](demand.md) · [Raw rows](demand.csv) · [Driver](demand.py)
+
+![Direct DCG relative to each policy](demand.png)
+
+Always demand the whole ordered fingerprint. After that, ask for its left half every edit, every eighth edit or only after the final undo. Period 32 covers the last case. Width is 1,024 and input sizes run from 16,384 to 1,048,576. Alternate between halves with offsets (7,919 × t + 3) modulo half the length. The first two edits touch 3 and n/2 + 7,922. Use the same list and filter assignments as above. Undo the 16 edits in reverse. Direct and Group force the already shared left subtree on request. Group registers only the whole result. Region retains the left summary in a bundled output. Rust has no separate pair in this test. OCaml also runs Standing.pair, which scans the selected dependency set to refresh each export. Its roots can be forced separately.
+
+The runner checks both outputs against half scans after each edit. A missing demand is encoded as −1. Five trials per client shuffle schedules and policies together with seed 4101. A sixth replay counts executed leaves and binary joins, omitting elapsed times. Fresh scans the two halves and combines their summaries. OCaml Fresh also copies both slices. The plot uses paired ratios against Direct, so Fresh costs do not enter the plot. Width, demand and edit schedule match within each ratio. Startup includes constructing and demanding the whole root. Each timed edit includes publishing a snapshot, refreshing the whole answer and reading any requested second view. Timings use the same release setup and pinned CPU above on 29 December under variable machine load. Compare within this replay.
+
+From docs/anderson with the same driver, run
+
+```sh
+(cd blocks && taskset -c 2 python3 -B demand.py "$driver")
+python3 -B plot_demand.py > blocks/demand.md
+```

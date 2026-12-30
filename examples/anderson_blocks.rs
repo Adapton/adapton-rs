@@ -141,6 +141,9 @@ fn fixed_tree<N>(
     })
 }
 
+#[path = "anderson_blocks/demand.rs"]
+mod demand;
+
 // The editor owns the flat input. Each publication copies a complete block.
 fn batches() {
     let mut args = std::env::args().skip(2);
@@ -150,6 +153,12 @@ fn batches() {
     let edits = numbers[3..].as_chunks::<2>().0;
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
+    if let Some(policy) = mode.strip_prefix("demand-") {
+        if let Some(name) = policy.strip_prefix("count-") {
+            return demand::run::<true>(name, k, w, size, edits, data);
+        }
+        return demand::run::<false>(policy, k, w, size, edits, data);
+    }
     assert!(k < 2 && data.len().is_multiple_of(w) && edits.len().is_multiple_of(size));
     // For the one-worker comparison only, run twice with fresh graphs in one process.
     if let Some(policy) = mode.strip_prefix("pair-") {
