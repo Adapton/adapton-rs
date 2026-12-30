@@ -153,6 +153,24 @@ fn batches() {
     let edits = numbers[3..].as_chunks::<2>().0;
     let mut data = Vec::new();
     io::stdin().read_to_end(&mut data).unwrap();
+    // Long sessions exceed argv limits. The initial bytes precede packed
+    // little-endian words (24-bit position, low byte value). Decode untimed.
+    if let Some(policy) = mode.strip_prefix("session-") {
+        let n = numbers[3];
+        assert!(n > 0 && n <= 1 << 24 && n.is_multiple_of(w) && size > 0 && k == 0);
+        let (words, tail) = data[n..].as_chunks::<4>();
+        assert!(tail.is_empty() && words.len().is_multiple_of(size));
+        let edits: Vec<_> = words
+            .iter()
+            .map(|&word| {
+                let e = u32::from_le_bytes(word) as usize;
+                assert!(e >> 8 < n);
+                [e >> 8, e & 255]
+            })
+            .collect();
+        data.truncate(n);
+        return replay(policy, k, w, size, &edits, data);
+    }
     if let Some(policy) = mode.strip_prefix("select-") {
         if let Some(name) = policy.strip_prefix("count-") {
             return demand::selective::<true>(name, k, w, size, edits, data);
@@ -186,6 +204,13 @@ fn replay(mode: &str, k: u8, w: usize, size: usize, edits: &[[usize; 2]], mut da
     set_mode(Mode::Timing);
     let mut out = vec![];
     let t = Instant::now();
+    let mut private;
+    let (mode, data) = if mode == "copy-buffered" {
+        private = data.clone();
+        ("buffered", &mut private)
+    } else {
+        (mode, &mut data)
+    };
     let mut ordinary = None;
     let mut group = None;
     let mut local = None;
@@ -263,7 +288,7 @@ fn replay(mode: &str, k: u8, w: usize, size: usize, edits: &[[usize; 2]], mut da
         } else if let Some((_, root)) = &ordinary {
             force(root)
         } else {
-            reduce(&data, k, || unreachable!())
+            reduce(data, k, || unreachable!())
         };
         out.push((start.elapsed().as_nanos(), answer.0));
     }

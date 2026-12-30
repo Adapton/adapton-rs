@@ -157,3 +157,32 @@ From docs/anderson, with the absolute driver path in `driver`, run
 (cd blocks && taskset -c 2 python3 -B selective.py "$driver" --confirm)
 python3 -B plot_selective.py > blocks/selective.md
 ```
+
+## When does buffering repay startup?
+
+[All cumulative times, first and sustained leads, width choices and copy control](session.md) · [Compressed samples](session.csv.gz) · [Driver and oracle](session.py)
+
+![Cumulative Region time divided by API time](session-gain.png)
+![Cumulative cost including startup](session-crossover.png)
+
+Measure the ordered list fingerprint over 1,048,576 bytes. Every batch has 256 writes and one whole-input observation. Each session contains 512 changing batches followed by their exact inverses. Read the same session at prefixes 16, 64, 256 and 1,024. These are nested prefixes. The first 16 batches come from a new generator, so use the paired controls from this run.
+
+For each of five seeds 42100–42104, select 1, 16, 128 or 256 distinct 4 KiB buckets per batch. Pick one address inside each bucket and cycle through those addresses. Each new byte differs from the value at batch start. The first two assignments revisit the same byte at one bucket and visit different buckets otherwise. The 4 KiB spacing guarantees the same number of touched blocks at widths 256, 1,024 and 4,096 bytes. It excludes closely packed multi-address histories. Order matters. The final write to each address determines the observation.
+
+- Region publishes all 256 writes, then stabilizes once. API validates the batch, edits a private copy and publishes one snapshot per touched block. It also stabilizes once.
+- Hand uses the existing flat editor input. Hand + copy adds one timed private input copy before building the same hand-buffered graph. Compare the startup times in paired trials. This estimates the cost in this control, including allocation effects. It does not establish a safe way to remove the API’s private storage.
+- Fresh applies the same writes and scans the updated flat input. Width 0 in the data identifies the shared Fresh trial for a given seed and layout. The scan does not depend on width.
+
+The independent positional polynomial updates the reference for each changed address. A full scan verifies the forward endpoint. Reversal must reproduce the forward answers in reverse order. All 1,025 observations in every process must match. The small wire-format test also compares each answer against a full scan and the original argument-based invocation.
+
+The `session-` command reads N initial bytes followed by little-endian unsigned 32-bit assignments on stdin, position in the upper 24 bits and value in the lower 8. This avoids command-line length limits. Decoding, preparing immutable assignments, printing and process launch are outside timing. Step 0 includes graph setup, any private writer copy and the first demand. Totals include step 0. Repair averages steps 1–1,024. Each history uses a separate process per policy and width. Seed 4211 shuffles history order and then the policies and widths within each history.
+
+A heatmap cell is the median of five matched cumulative time ratios plus the number of strict API wins. The first and sustained leads compare pointwise median cumulative times through 1,024. A sustained majority is the first prefix after which the API wins at least three histories at every prefix including that one. The earliest sustained cross-over against Fresh and minimum cumulative cost are separate decisions. Ties retain every winning tested width.
+
+Run under AC power on CPU 2 with the performance profile and performance energy preference, intel_pstate powersave governor. Measured 29 December 2026 on i7-1165G7 with rustc 1.91.1 release followed by OCaml 5.4.1, Dune 3.25 release. Machine load varied. From docs/anderson after building the release driver above, run
+
+```sh
+(cd blocks && python3 -B check_session.py "$driver")
+(cd blocks && taskset -c 2 python3 -B session.py "$driver")
+python3 -B plot_session.py > blocks/session.md
+```
