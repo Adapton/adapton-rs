@@ -39,3 +39,8 @@ diff -u docs/anderson/histories.json /tmp/anderson-candidate.json
 
 Explain each changed history in the review. Update the fixture only after checking the
 new observations. Add a local replay when adding a benchmark or a new observation mode.
+
+The two list-rounds histories check Demanded list contraction for one prefix
+and four ranges. They pin the coin masks in the stream and reuse the original
+splice oracle. The optional [cross-engine audit](psac/STATIC.md) also compares
+the exit round, neighbours and gap sum of every vertex against PSAC++ Seq.

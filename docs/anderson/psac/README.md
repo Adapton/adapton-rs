@@ -144,6 +144,8 @@ At 1M the Standing block API beats the C++ editor in all five clustered trials f
 
 ## Cut and splice
 
+[Sequential baselines, list contraction and scaling runs](STATIC.md)
+
 [Measurements](splice.md) · [Raw rows](splice.csv) · [Generator](splice.py) · [C++ driver](splice.cpp) · [Demanded](../../../adapton-bench/src/bin/anderson_splice.rs)
 
 We use the [upstream DynamicSequence](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/include/psac/examples/listcontraction.hpp) and adapt its [shuffle of pieces](https://github.com/cmuparlay/psac/blob/2bb497ff29c227867228d4bedc7864af0fe06f52/benchmarks/bench_listcontraction.cpp#L231-L278). Three cuts break all three adjacencies between four pieces. Rejoin in shuffled order and query the inclusive prefix from the new head through the node ending at the original midpoint. Repeat 16 times, then undo in reverse order. Cuts fall on 4 KiB boundaries so both widths move identical bytes. The oracle reorders an array of original node IDs and sums their weights. Each size has one history. Five trials vary timing and policy order.

@@ -3,6 +3,9 @@
 //! The editor cuts a list into pieces and rejoins them in a different order.
 //! Each piece contains immutable bytes. The client asks for a prefix or several
 //! inclusive ranges. A range sum can reuse the difference of two suffix sums.
+//! The rounds client instead memoizes Anderson’s list contraction by node
+//! and round. Like [tree contraction](../anderson_rake/index.html), it reads
+//! neighbours in earlier rounds and skips unchanged parts of the hierarchy.
 //!
 //! The driver stores successors in [cells](adapton_rs::Cell). Redirecting a link
 //! with [put] changes which suffix a [thunk](adapton_rs::Thunk)
@@ -12,13 +15,23 @@
 //! for changing values in place.
 //!
 //! [Workload guide](../adapton_bench/index.html)
+#[path = "anderson_splice/rounds.rs"]
+mod rounds;
 use adapton_rs::*;
+const COUNT: bool = option_env!("ADAPTON_COUNT_LIST").is_some();
+thread_local! { static WORK: std::cell::Cell<usize> = const {std::cell::Cell::new(0)}; }
+fn count_work() {
+    if COUNT {
+        WORK.with(|w| w.set(w.get() + 1));
+    }
+}
 use std::{
     io::{self, Read},
     time::Instant,
 };
 type Link = Cell<Option<Thunk<u32>>>;
 fn prefix((value, next, end): &(u32, Link, bool)) -> u32 {
+    count_work();
     if *end {
         *value
     } else {
@@ -33,11 +46,20 @@ fn main() {
     let mut fields = text.split_whitespace().map(|x| x.parse::<usize>().unwrap());
     let n = fields.next().unwrap();
     let width = fields.next().unwrap();
+    let audit = std::env::args().nth(2).as_deref() == Some("audit");
+    if mode == "rounds" {
+        assert!(n.is_power_of_two() && n <= 1 << 20);
+        rounds::MASKS
+            .set(fields.by_ref().take(8 * n.ilog2() as usize + 16).collect())
+            .unwrap();
+    }
     let target = n / 2 - 1;
     let bytes: Vec<u8> = (0..n * width)
         .map(|i| ((i * 37 + i / 251) % 251) as u8)
         .collect();
     for base in [0, 2 * n] {
+        let offset = if base == 0 { 0 } else { 1 << 24 };
+        let mut list = Vec::new();
         let mut links = Vec::new();
         let mut nodes = Vec::new();
         let mut next = Vec::new();
@@ -56,12 +78,17 @@ fn main() {
                 vec![(head, target)]
             };
             let mut answers = Vec::with_capacity(queries.len());
+            if COUNT {
+                WORK.with(|w| w.set(0));
+            }
             let t = Instant::now();
             if step == 0 {
                 if mode != "fresh" {
                     sums = bytes.chunks(width).map(sum).collect();
                 }
-                if mode == "dd" {
+                if mode == "rounds" {
+                    list = rounds::build(offset, &sums);
+                } else if mode == "dd" {
                     links = (0..n)
                         .map(|i| cell(Symbol::nat((base + i) as u64), None))
                         .collect();
@@ -83,7 +110,12 @@ fn main() {
                     next = (1..=n).collect();
                 }
             }
-            if mode == "dd" {
+            if mode == "rounds" {
+                rounds::edit(offset, &mut list, &edits);
+                for &(a, b) in &queries {
+                    answers.push(rounds::query(offset + a, offset + b));
+                }
+            } else if mode == "dd" {
                 for &(i, j) in &edits {
                     put(&links[i], nodes.get(j).cloned());
                 }
@@ -132,7 +164,18 @@ fn main() {
                     answers.push(a);
                 }
             }
-            times.push((answers, t.elapsed().as_nanos()));
+            let cost = if COUNT {
+                WORK.with(|w| w.get()) as u128
+            } else {
+                t.elapsed().as_nanos()
+            };
+            if audit {
+                print!("{} ", answers[0]);
+                rounds::audit(offset, n);
+                println!("{cost}");
+            } else {
+                times.push((answers, cost));
+            }
         }
         for (a, t) in times {
             for v in a {
