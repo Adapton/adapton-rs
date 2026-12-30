@@ -8,7 +8,10 @@
 //! Use immutable values whose equality implies interchangeability. Discard
 //! the session after a panic. Reserve the clock name for this region.
 
+mod blocks;
+use crate::history::{StandingAction, StandingEvent};
 use crate::{cell, get, put, with, Cell, Symbol};
+pub use blocks::{ByteBlocks, LayoutError, PublishError};
 use std::{
     any::Any,
     cell::RefCell,
@@ -51,6 +54,8 @@ impl<T> Input<T> {
 
 /// A builder for one fixed acyclic graph. No mutable topology after observe.
 pub struct Region {
+    history_id: usize,
+    writer_session: Option<Rc<()>>,
     owner: Rc<()>,
     slots: Vec<Slot>,
     ready: BinaryHeap<Reverse<usize>>,
@@ -62,10 +67,25 @@ impl Default for Region {
     }
 }
 impl Region {
+    fn record(&self, action: StandingAction) {
+        if self.history_id != 0 || matches!(action, StandingAction::Reject { .. }) {
+            with(|e| {
+                if e.history_on {
+                    e.history.standing.push_back(StandingEvent {
+                        meta_time: e.meta,
+                        region: self.history_id,
+                        action,
+                    });
+                }
+            });
+        }
+    }
     /// Start an empty graph. Add inputs and pure maps in dependency order.
     pub fn new() -> Self {
         Self {
             owner: Rc::new(()),
+            history_id: 0,
+            writer_session: None,
             slots: Vec::new(),
             ready: BinaryHeap::new(),
             clock_read: false,
@@ -147,6 +167,9 @@ impl Region {
     pub fn observe<T: 'static>(self, root: &Node<T>, clock: Symbol) -> Standing<T> {
         let id = self.index(root);
         let session = super::editor().expect("observe outside editor");
+        if let Some(owner) = &self.writer_session {
+            assert!(Rc::ptr_eq(owner, &session), "stale writer");
+        }
         let clock = cell(clock, 0usize);
         Standing {
             reader: Reader {
@@ -216,12 +239,14 @@ impl<T: Clone + 'static> Standing<T> {
     /// Drain pending repairs in the original editor session.
     pub fn stabilize(&self) {
         self.check();
-        self.reader.state.borrow_mut().settle();
+        let mut r = self.reader.state.borrow_mut();
+        r.record(StandingAction::Stabilize);
+        r.settle();
     }
     /// Stabilize if needed and clone the output for the editor.
     pub fn value(&self) -> T {
         self.check();
-        self.reader.current()
+        self.reader.current(StandingAction::Value)
     }
 }
 
@@ -251,8 +276,9 @@ impl<T> fmt::Debug for Reader<T> {
     }
 }
 impl<T: Clone + 'static> Reader<T> {
-    fn current(&self) -> T {
+    fn current(&self, action: StandingAction) -> T {
         let mut region = self.state.borrow_mut();
+        region.record(action);
         region.settle();
         read::<T>(&region.slots, self.id).clone()
     }
@@ -264,7 +290,7 @@ impl<T: Clone + 'static> Reader<T> {
         );
         get(&self.clock);
         self.state.borrow_mut().clock_read = true;
-        self.current()
+        self.current(StandingAction::Read)
     }
 }
 

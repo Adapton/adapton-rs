@@ -224,6 +224,8 @@ fn checkpoint_json(c: &Checkpoint) -> String {
 /// The whole history (Fumola: `History`): persistent vectors, so a copy costs O(1) and `scratch` puts it back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
+    /// Optional side log of Standing byte-block publications and demands.
+    pub standing: im_rc::Vector<StandingEvent>,
     /// Optional settled observations in demand order.
     pub checkpoints: im_rc::Vector<Checkpoint>,
     /// every event, in order
@@ -369,6 +371,12 @@ pub fn into_json(h: &History) -> String {
         array(h.nodes.iter(), |n| format!("{{ \"metaTime\":{}, \"nodeId\": {}, \"node\": {}}}", n.meta_time, node_id_json(&n.node_id), node_json(&n.node))),
         array(h.edges.iter(), |e| format!("{{ \"metaTime\":{}, \"edgeId\": {}, \"edge\": {}}}", e.meta_time, edge_id_json(e.edge_id), edge_json(&e.edge)))
     );
+    if !h.standing.is_empty() {
+        json.pop();
+        json.push_str(r#","standing":"#);
+        json.push_str(&array(h.standing.iter(), standing_json));
+        json.push('}');
+    }
     if !h.checkpoints.is_empty() {
         json.pop();
         json.push_str(r#","checkpoints":"#);
@@ -376,4 +384,86 @@ pub fn into_json(h: &History) -> String {
         json.push('}');
     }
     json
+}
+
+/// Editor actions in call order. Meta-time aligns these with the ordinary graph
+/// without introducing synthetic engine steps. IDs are local to this history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandingEvent {
+    /// Engine time at the boundary.
+    pub meta_time: u64,
+    /// First writer in this region, or zero for an unrelated target.
+    pub region: usize,
+    /// Operation at this boundary.
+    pub action: StandingAction,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// Operations on a region with byte-block inputs.
+pub enum StandingAction {
+    /// An editor attached a writer.
+    Create {
+        /// Creation ordinal in the Standing log.
+        writer: usize,
+        /// Sequence length in bytes.
+        length: usize,
+        /// Bytes per full block.
+        width: usize,
+    },
+    /// A completed publication, even if empty.
+    Publish {
+        /// Creation ordinal in the Standing log.
+        writer: usize,
+        /// Indices in assignment order, including duplicates.
+        positions: Vec<usize>,
+        /// Submitted blocks in first-touch order.
+        blocks: Vec<usize>,
+        /// Submitted blocks identical to their previous snapshot.
+        unchanged: Vec<usize>,
+    },
+    /// Validation failed before writes.
+    Reject {
+        /// Creation ordinal in the Standing log.
+        writer: usize,
+        /// First invalid index, absent for a wrong region.
+        index: Option<usize>,
+    },
+    /// Explicit stabilization.
+    Stabilize,
+    /// Editor read, possibly settling pending work.
+    Value,
+    /// Ordinary consumer read.
+    Read,
+}
+fn standing_json(e: &StandingEvent) -> String {
+    use StandingAction::*;
+    let fields = match &e.action {
+        Create {
+            writer,
+            length,
+            width,
+        } => format!(r#""op":"create","writer":{writer},"length":{length},"width":{width}"#),
+        Publish {
+            writer,
+            positions,
+            blocks,
+            unchanged,
+        } => format!(
+            r#""op":"publish","writer":{writer},"positions":{positions:?},"blocks":{blocks:?},"unchanged":{unchanged:?}"#
+        ),
+        Reject {
+            writer,
+            index: Some(i),
+        } => format!(r#""op":"reject","writer":{writer},"index":{i}"#),
+        Reject {
+            writer,
+            index: None,
+        } => format!(r#""op":"reject","writer":{writer},"reason":"foreignRegion""#),
+        Stabilize => r#""op":"stabilize""#.into(),
+        Value => r#""op":"value""#.into(),
+        Read => r#""op":"read""#.into(),
+    };
+    format!(
+        r#"{{"metaTime":{},"region":{},{fields}}}"#,
+        e.meta_time, e.region
+    )
 }
