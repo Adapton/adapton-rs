@@ -2,7 +2,7 @@
 
 [Local benchmark histories and CI replay](HISTORIES.md) · [Workload guide](../../adapton-bench/src/lib.rs)
 
-The unpublished `adapton-bench` workspace member runs these workloads against the local
+The [adapton-bench crate](https://crates.io/crates/adapton-bench) is available on crates.io. The workspace member runs these workloads against the local
 `adapton-rs` library. Build the guide and open `target/doc/adapton_bench/index.html`
 to follow links from each workload to its related drivers and library primitives.
 

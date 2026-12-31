@@ -2,6 +2,8 @@
 
 [Run the type checker and explore the experiment drivers](EXAMPLES.md) · [Benchmark workloads and replay](docs/anderson/README.md)
 
+[Install adapton-bench](https://crates.io/crates/adapton-bench) · [Replay instructions](adapton-bench/README.md#reproduce-the-dashboard) · [Benchmark status](https://adapton.github.io/adapton-reports/benchmarks/)
+
 Adapton is a Rust library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
 
 **[Watch one edit](https://adapton.github.io/adapton-reports/023/#quickhull-movie)** · **[Explore crossover data](https://adapton.github.io/adapton-reports/012/#cumulative)** · **[Rust crossover study](https://adapton.github.io/adapton-reports/027/#first)** · **[All reports](https://adapton.github.io/adapton-reports/)**
