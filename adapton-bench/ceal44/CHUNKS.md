@@ -107,3 +107,11 @@ N+1 then N+2 in creation order, always at the front. Prefix 100 has no
 K10 cuts in the short 100000-element filter, 102 has one, 106 has three.
 We selected them to contrast boundary frequencies. They are not a random
 sample. Compare only within these trials. Run each mode in both orders.
+
+Run `python3 adapton-bench/ceal44/region_summary.py ../region44` to
+verify the trial matrix and write region.json and region-runs.json.
+Each client triple sums startup, ordinary edits and edits adding a leaf
+separately, then averages the two run orders. Each trial uses one Fresh
+session. All times are nanoseconds. K4 and K7 run at 100000 inputs,
+K10 at 100000, 250000, 500000 and 1000000 inputs. There are 512 filter
+edits and 2048 sum edits. The first answer precedes those edits.
