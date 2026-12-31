@@ -1,5 +1,7 @@
 # Adapton benchmarks
 
+[Moving from adapton-lab](#moving-from-adapton-lab) · [Reproduce the dashboard](#reproduce-the-dashboard)
+
 The [crate index](src/lib.rs) covers the Anderson workloads, including circuits,
 spellcheck, splices and dynamic trees. See the [history guide](../docs/anderson/HISTORIES.md).
 Report 044 adds [mrope sums](src/bin/mrope44.rs) and [filtering](src/bin/filter44.rs).
@@ -62,7 +64,7 @@ A review flag invites examination of the sustained crossover and final gain.
 Invalid runs supply no performance evidence. Grades require human review.
 Coverage is limited to the native refresh cases listed by the runner.
 
-    cargo install adapton-bench --version '=0.1.1' --locked
+    cargo install adapton-bench --version '=0.1.2' --locked
     adapton-bench-replay-rust --list
     adapton-bench-replay-rust --output rust.jsonl --note "my machine and build"
 
@@ -94,3 +96,39 @@ sustained is the earliest edit after which every observation stays cheaper
 (including that edit), and speedup divides final Fresh time by repair time.
 Zero includes setup. A null crossing means no lead of that kind.
 Changing K can change the answer length. Compare within each port.
+
+## Moving from adapton-lab
+
+The retired [adapton-lab](https://crates.io/crates/adapton-lab) catalog has
+15 registered names. Run their current counterparts with Rust alone.
+
+    cargo install adapton-bench --locked
+    adapton-lab-bench --list
+    adapton-lab-bench all
+    adapton-lab-bench list-lazy-filter 10000 16 50
+
+Arguments after the catalog name are initial length, edit count and requested
+output length. The list workloads prepend an item per edit. The examples use
+fixed inputs and edits. The driver checks each answer against a vector calculation
+at startup and after every edit. See [the driver](src/bin/adapton-lab-bench.rs).
+
+| Historical names | Current computation |
+| --- | --- |
+| eg-clean-dirty | Square and cap a changing signed input. A sign flip leaves the square unchanged. |
+| eg-oopsla2015-sec2, eg-oopsla2015-sec2-rev1, eg-oopsla2015-sec2-rev2 | Insert the missing element before the last one and map squares. Both revisions use the longer input. |
+| list-lazy-map, list-eager-map | Map squares over a demanded prefix or the whole list. |
+| list-lazy-filter, list-eager-filter | Keep multiples of three until demand is satisfied or the list ends. |
+| list-tree | Build a level tree and check the leaves in order. |
+| list-tree-max, list-tree-sum | Reduce the tree using maximum or addition. |
+| list-lazy-mergesort1, list-lazy-mergesort2, list-lazy-mergesort3 | Merge a level tree into a lazy chunk stream and request a prefix. |
+| list-reverse | Read a named list and reverse the collected values. |
+
+The historical revision names share current kernels. The random generator,
+tree layout and measurement harness differ from the original. Disabled homework
+and prototype registrations are outside this catalog. The old visualization
+and library interfaces are preserved in the historical source.
+
+Times are diagnostic totals. Fresh starts with the input vector and uses a
+full native sort for the prefix oracle. Adapton includes graph setup, edits
+and materializing answers. Use the matched Report 45 replay above for
+crossover claims. Each invocation resets the graph and per-case counters.

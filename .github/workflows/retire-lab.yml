@@ -1,0 +1,26 @@
+name: Retire adapton-lab 0.1.1
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: adapton-benchmark-release
+jobs:
+  retire:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the installed replacement and compare the historical archive
+        run: |
+          cargo install --locked --version '=0.1.2' --bin adapton-lab-bench --root "$RUNNER_TEMP/replacement" adapton-bench
+          curl -fsSL https://static.crates.io/crates/adapton-lab/adapton-lab-0.1.0.crate -o "$RUNNER_TEMP/lab.crate"
+          python3 tools/retire-lab/prepare.py "$RUNNER_TEMP/lab.crate" "$RUNNER_TEMP/retirement" "$RUNNER_TEMP/replacement/bin/adapton-lab-bench"
+          cd "$RUNNER_TEMP/retirement/adapton-lab-0.1.0"
+          cargo publish --locked --no-verify --registry crates-io --dry-run
+      - name: Publish verified original sources with the retirement notice
+        run: |
+          cd "$RUNNER_TEMP/retirement/adapton-lab-0.1.0"
+          cargo publish --locked --no-verify --registry crates-io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

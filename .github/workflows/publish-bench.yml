@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - run: |
           case "$PACKAGE" in
-            adapton-bench) manifest=adapton-bench/Cargo.toml; version=0.1.1 ;;
+            adapton-bench) manifest=adapton-bench/Cargo.toml; version=0.1.2 ;;
             *) exit 1 ;;
           esac
           python3 -c 'import sys,tomllib; p=tomllib.load(open(sys.argv[1],"rb"))["package"]; assert [p["name"], p["version"]] == sys.argv[2:]' "$manifest" "$PACKAGE" "$version"
