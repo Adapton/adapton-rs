@@ -115,3 +115,14 @@ separately, then averages the two run orders. Each trial uses one Fresh
 session. All times are nanoseconds. K4 and K7 run at 100000 inputs,
 K10 at 100000, 250000, 500000 and 1000000 inputs. There are 512 filter
 edits and 2048 sum edits. The first answer precedes those edits.
+
+For the Linux x86-64 thread CPU check, run
+
+    taskset -c 3 python3 adapton-bench/ceal44/thread44.py ../cpu44
+
+This compiles the same Rust driver with rustc -O against the release
+library, replacing Instant with CLOCK_THREAD_CPUTIME_ID. Run the
+100000-input filter trials with the same prefixes, alternating order and
+checks. This clock excludes time descheduled and has its own reading cost.
+The control is independent of the elapsed-time runs. Never subtract
+readings across processes to estimate scheduler delay.
