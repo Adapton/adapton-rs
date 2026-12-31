@@ -1,5 +1,5 @@
 //! Report 044. Single-element and chunked mrope editor after Rainey and Hammer.
-//! filter44 N edits seed fresh|m4|m7|m10|mrope|level|k4|k7|k10 timing|verify|counts filter|sum [direct|demanded|standing]
+//! filter44 N edits seed fresh|m4|m7|m10|mrope|level|k4|k7|k10 timing|verify|counts filter|sum [direct|demanded|standing|region]
 use adapton_rs::{
     cell, get,
     level_tree::{self, LevelTree, Tree},
@@ -14,6 +14,8 @@ use std::{
 mod editor;
 #[path = "filter44/observation.rs"]
 mod observation;
+#[path = "filter44/region.rs"]
+mod region;
 use editor::*;
 type Chunk = Rc<Vec<(Symbol, i64)>>;
 #[derive(Clone, Debug)]
@@ -142,7 +144,13 @@ fn rope_blocked(t: &Tree<Chunk>) -> Out {
     )
 }
 // A chunk occupies exactly one structural leaf, irrespective of its width.
-fn prepend_chunk(ed: &mut Editor, t: Rope<Chunk>, id: Symbol, k: u64) -> Rope<Chunk> {
+fn prepend_chunk(
+    ed: &mut Editor,
+    t: Rope<Chunk>,
+    id: Symbol,
+    k: u64,
+    changed: &mut Option<Chunk>,
+) -> Rope<Chunk> {
     let mut leaf = &t;
     while let Some(pair) = leaf.kids.as_deref() {
         leaf = &pair.0;
@@ -156,11 +164,13 @@ fn prepend_chunk(ed: &mut Editor, t: Rope<Chunk>, id: Symbol, k: u64) -> Rope<Ch
         ed.prepend(&t, x)
     } else {
         first.extend_from_slice(&element);
+        let xs = Rc::new(first);
+        *changed = Some(xs.clone());
         put(
             &leaf.tree,
             LevelTree::Element {
                 symbol,
-                element: Rc::new(first),
+                element: xs,
             },
         );
         t
@@ -179,8 +189,10 @@ fn main() {
     let mut seed: u64 = args[3].parse().unwrap();
     let mode = args[4].as_str();
     let api = args.get(7).map_or("direct", String::as_str);
-    assert!(matches!(api, "direct" | "demanded" | "standing"));
+    assert!(matches!(api, "direct" | "demanded" | "standing" | "region"));
     assert!(api == "direct" || matches!(mode, "m4" | "m7" | "m10" | "k4" | "k7" | "k10"));
+    let mut region = region::Client::default();
+    let mut cuts = Vec::with_capacity(edits);
     let mut sums = None;
     let mut filters = None;
     let verify = args[5] == "verify";
@@ -219,6 +231,7 @@ fn main() {
         let start = Instant::now();
         let items = || xs.iter().enumerate().map(|(j, x)| (name(j + 1), *x));
         let id = || name(n + i);
+        let mut changed = None;
         let value = match mode {
             "fresh" => {
                 if i == 0 {
@@ -242,11 +255,16 @@ fn main() {
                         .collect();
                     ed.build(&leaves)
                 } else {
-                    prepend_chunk(&mut ed, chunk_rope.take().unwrap(), id(), k)
+                    prepend_chunk(&mut ed, chunk_rope.take().unwrap(), id(), k, &mut changed)
                 };
                 let root = t.tree.clone();
                 chunk_rope = Some(t);
-                if reduce {
+                if api == "region" {
+                    if i > 0 && changed.is_none() {
+                        cuts.push(i);
+                    }
+                    region.demand(&root, changed, mode.starts_with('m'), reduce, &mut out)
+                } else if reduce {
                     observation::read(&mut sums, api, root, sum, observation::sum_root, "sum")
                 } else {
                     out = observation::read(
@@ -299,10 +317,19 @@ fn main() {
                         first.extend_from_slice(&old.element);
                         list::remove(&cursor);
                     }
-                    list::insert(&cursor, id(), Rc::new(first));
+                    let xs = Rc::new(first);
+                    if xs.len() > 1 {
+                        changed = Some(xs.clone());
+                    }
+                    list::insert(&cursor, id(), xs);
                 }
                 let root = level_tree::from_list(&get(h)).unwrap();
-                if reduce {
+                if api == "region" {
+                    if i > 0 && changed.is_none() {
+                        cuts.push(i);
+                    }
+                    region.demand(&root, changed, mode.starts_with('m'), reduce, &mut out)
+                } else if reduce {
                     observation::read(&mut sums, api, root, sum, observation::sum_root, "sum")
                 } else {
                     out = observation::read(
@@ -332,6 +359,9 @@ fn main() {
         }
         let st = stats();
         rows.push((i, ns, value, st.misses + st.reevaluations, st.edge_signals));
+    }
+    if api == "region" {
+        eprintln!("{cuts:?}");
     }
     for (i, t, v, b, e) in rows {
         println!("{i},{t},{v},{b},{e}")

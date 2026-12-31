@@ -85,3 +85,25 @@ from the same checkout. Each line gives sums in Demanded and Standing and
 the minimum and maximum pointwise difference (Standing minus Demanded).
 The columns are index, result, forces, misses, reevaluations, edge signals,
 reuses and repair checks. Include construction and all edits.
+
+## Standing Region
+
+After applying region.patch, rebuild filter44. Run from adapton-rs
+
+    taskset -c 2 python3 adapton-bench/ceal44/region.py ../region44
+
+Keep the editor and complete result checks from the Group study. Compare
+Demanded with a fixed Region built over the edited chunk tree. Every chunk
+feeds an input and a map. Every binary join feeds a map2. An update to
+the first chunk leaves all gaps intact, so set the first input, stabilize
+and read. A new leaf changes the topology. Drop the old graph, construct
+a Region from the updated tree and observe its root. Charge that work to
+the triggering edit. Report the rebuild edit indices and verify them on
+both trees. Teardown after the final answer is outside timing. This design
+rebuilds on every new leaf even if the change is small.
+
+Seed 12345, one input size and width per trial, prepend 99999 at indices
+N+1 then N+2 in creation order, always at the front. Prefix 100 has no
+K10 cuts in the short 100000-element filter, 102 has one, 106 has three.
+We selected them to contrast boundary frequencies. They are not a random
+sample. Compare only within these trials. Run each mode in both orders.
