@@ -1,0 +1,226 @@
+{
+  "port": "rust",
+  "reference": "https://adapton.github.io/adapton-reports/022/#refresh",
+  "cases": [
+    {
+      "id": "single-name-scope-bespoke",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 1 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 10,
+        "sustained": 10,
+        "startup": 4.8,
+        "speedup": 3.32
+      }
+    },
+    {
+      "id": "single-name-scope-bespoke",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 1 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 3,
+        "sustained": 3,
+        "startup": 3.05,
+        "speedup": 11.48
+      }
+    },
+    {
+      "id": "eight-name-scope-bespoke",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 8 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 12,
+        "sustained": 12,
+        "startup": 4.39,
+        "speedup": 2.49
+      }
+    },
+    {
+      "id": "eight-name-scope-bespoke",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 8 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 5,
+        "sustained": 5,
+        "startup": 4.19,
+        "speedup": 9.81
+      }
+    },
+    {
+      "id": "single-name-scope-general",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 1 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 21,
+        "sustained": 21,
+        "startup": 5.51,
+        "speedup": 2.35
+      }
+    },
+    {
+      "id": "single-name-scope-general",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 1 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 5,
+        "sustained": 5,
+        "startup": 3.91,
+        "speedup": 8.76
+      }
+    },
+    {
+      "id": "eight-name-scope-general",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 8 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 18,
+        "sustained": 18,
+        "startup": 6.51,
+        "speedup": 2.06
+      }
+    },
+    {
+      "id": "eight-name-scope-general",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "scope 8 {n} 9 {seed} {client} {mode}",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 9,
+        "sustained": 9,
+        "startup": 5.22,
+        "speedup": 5.72
+      }
+    },
+    {
+      "id": "mergesort-tree-10",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "mergesort45 {seed} 10 {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 19,
+        "sustained": 19,
+        "startup": 9.44,
+        "speedup": 3.04
+      }
+    },
+    {
+      "id": "mergesort-tree-first-chunk",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "mergesort45 {seed} first {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1,
+      "reference": {
+        "first": 7,
+        "sustained": 7,
+        "startup": 3.61,
+        "speedup": 7.6
+      }
+    }
+  ]
+}

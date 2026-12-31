@@ -6,6 +6,8 @@
 //!
 //! ## Values change, structure stays fixed
 //!
+//! - [Scope](../scope/index.html) checks a program after removing or restoring a binder.
+//!
 //! - [Fingerprint and spellcheck](../anderson/index.html) change one byte and request one answer.
 //! - [Circuits](../anderson_suite/index.html) evaluate a family of reductions, graph queries
 //!   and shading workloads through the same gate interpreter.
@@ -21,6 +23,12 @@
 //! - [Ordered forest](../anderson_trees/index.html) moves branches and follows their weights.
 //! - [Component roots](../anderson_roots/index.html) compares walks, jumps and layered shortcuts.
 //! - [Contraction rounds](../anderson_rake/index.html) lets branches move between depths.
+//!
+//! ## Which sorted results do readers need?
+//!
+//! - [Correct a slot](../mergesort45/index.html) compares Fresh, level splits and mropes.
+//! - [Prepend a key](../sort45/index.html) changes the rank of an arrival.
+//! - [Filter](../filter44/index.html) and [sum](../mrope44/index.html) grow a sequence.
 //!
 //! ## Where the library ends
 //!

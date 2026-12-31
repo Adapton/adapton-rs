@@ -3,7 +3,7 @@
 Exploratory Rust client at parent c2b500e. Compare the Report 044 mrope editor
 with list-to-level-tree conversion. Both call list_tree::sorted_stream with
 K6 and identical input cuts. This is a new prepend workload, separate from
-Report 027's removal experiments. No polish rating.
+Report 027's replacement experiments. No polish rating.
 
 Run from adapton-rs on Linux with AC power. Use Rust 1.91.1 release.
 
