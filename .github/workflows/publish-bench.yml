@@ -5,7 +5,7 @@ on:
       package:
         type: choice
         required: true
-        options: [adapton-rs, adapton-bench]
+        options: [adapton-bench]
 permissions:
   contents: read
   id-token: write
@@ -23,8 +23,7 @@ jobs:
           persist-credentials: false
       - run: |
           case "$PACKAGE" in
-            adapton-rs) manifest=Cargo.toml; version=0.4.1 ;;
-            adapton-bench) manifest=adapton-bench/Cargo.toml; version=0.1.0 ;;
+            adapton-bench) manifest=adapton-bench/Cargo.toml; version=0.1.1 ;;
             *) exit 1 ;;
           esac
           python3 -c 'import sys,tomllib; p=tomllib.load(open(sys.argv[1],"rb"))["package"]; assert [p["name"], p["version"]] == sys.argv[2:]' "$manifest" "$PACKAGE" "$version"

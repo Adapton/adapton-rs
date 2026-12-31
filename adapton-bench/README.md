@@ -62,9 +62,35 @@ A review flag invites examination of the sustained crossover and final gain.
 Invalid runs supply no performance evidence. Grades require human review.
 Coverage is limited to the native refresh cases listed by the runner.
 
-    cargo install adapton-bench --version '=0.1.0' --locked
+    cargo install adapton-bench --version '=0.1.1' --locked
     adapton-bench-replay-rust --list
     adapton-bench-replay-rust --output rust.jsonl --note "my machine and build"
 
 This release needs the byte-block API in adapton-rs 0.4.1 on crates.io.
 The older Git tag v0.4.1 predates that API.
+
+## Report 45 width sweep
+
+Install Python 3.10 or newer. Run on an idle machine with stable power.
+Use a new pair of filenames per run. Record compiler, revision, build profile,
+power and load alongside them. Without arguments the command checks five
+demands across three widths at 10,000 entries with one seed.
+
+    adapton-bench-mergesort-rust --sweep --size 10000 --demand first >raw.jsonl 2>summary.jsonl
+
+Omit --demand for all demands or --size for the five published sizes.
+Omit both to run the full width experiment. This can take hours.
+The runner checks every answer against an independent sorted order and
+requires matching chunk counts and prefix lengths within each group.
+Then it rotates client order for three timed trials per seed and three seeds.
+Each raw line contains size, demand, seed, trial traces in cumulative
+nanoseconds, K and the input chunk count followed by all answer lengths.
+Check the exit status before importing summary.jsonl in the benchmark dashboard.
+A failure writes diagnostics to stderr and stops the sweep.
+
+For each client take the pointwise median over trials and then over seeds.
+Compare against Fresh at the same K. First is the first strictly cheaper edit,
+sustained is the earliest edit after which every observation stays cheaper
+(including that edit), and speedup divides final Fresh time by repair time.
+Zero includes setup. A null crossing means no lead of that kind.
+Changing K can change the answer length. Compare within each port.
