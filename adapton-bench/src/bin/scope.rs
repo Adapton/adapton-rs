@@ -1,3 +1,4 @@
+#![expect(clippy::type_complexity, clippy::needless_range_loop)]
 //! General and Bespoke from Report 027. One edit and one complete answer per step.
 use adapton_rs::{hash_trie as ht, *};
 use std::{hint::black_box, rc::Rc, time::Instant};

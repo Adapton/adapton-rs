@@ -171,14 +171,14 @@ impl Work {
         };
         let start = Instant::now();
         let mut state = build();
-        for i in 0..129 {
+        for (i, time) in times.iter_mut().enumerate() {
             let edit = if i == 0 {
                 None
             } else {
                 Some(self.edits[i - 1])
             };
             step(&mut state, edit);
-            times[i] = start.elapsed().as_nanos();
+            *time = start.elapsed().as_nanos();
             if self.check {
                 if let Some((p, x)) = edit {
                     order.remove(order.binary_search(&a[p]).unwrap());

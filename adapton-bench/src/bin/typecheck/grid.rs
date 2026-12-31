@@ -1,3 +1,4 @@
+#![expect(clippy::ptr_arg)]
 // Straight-line bodies for the bounded general-chunking history suite.
 use adapton_rs::*;
 use std::rc::Rc;

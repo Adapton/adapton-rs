@@ -30,11 +30,15 @@ stop = scope.index('use salsa::Setter;', end)
 native = (scope[:start] + scope[end:stop]).replace(' | "peer" | "incremental"', '')
 if 'incremental' in native or 'salsa' in native or '"peer"' in native:
     raise SystemExit('Review the scope adapter boundaries')
-sync(out / 'scope.rs', native)
+# Preserve the original timing loops and experiment types in generated files.
+sync(out / 'scope.rs', '#![expect(clippy::type_complexity, clippy::needless_range_loop)]\n' + native)
 
 experiments = here.parent / 'experiments/src'
 sync(out / 'listtree.rs', (experiments / 'bin/listtree.rs').read_text())
-sync(out / 'typecheck.rs', (experiments / 'bin/typecheck.rs').read_text().replace(
+types = (experiments / 'bin/typecheck.rs').read_text()
+for option in ('CYCLES', 'DEPTH'):
+    types = types.replace(f'[{option}]', f'`[{option}]`')
+sync(out / 'typecheck.rs', '#![expect(clippy::enum_variant_names)]\n' + types.replace(
     '#[path = "../grid.rs"]', '#[path = "typecheck/grid.rs"]'))
 (out / 'typecheck').mkdir(exist_ok=True)
-sync(out / 'typecheck/grid.rs', (experiments / 'grid.rs').read_text())
+sync(out / 'typecheck/grid.rs', '#![expect(clippy::ptr_arg)]\n' + (experiments / 'grid.rs').read_text())

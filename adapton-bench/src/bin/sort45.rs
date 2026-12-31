@@ -25,7 +25,7 @@ fn cut(x: u64, k: u64) -> bool {
 fn inputs(n: usize, edits: usize, mut seed: u32, policy: &str) -> Vec<u64> {
     let mut rand = |limit: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed as u64 * limit as u64 >> 32) as usize
+        ((seed as u64 * limit as u64) >> 32) as usize
     };
     let mut order: Vec<_> = (0..n).collect();
     for i in (1..n).rev() {

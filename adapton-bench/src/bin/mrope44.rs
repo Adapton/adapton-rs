@@ -1,7 +1,7 @@
 //! Report 044. Nonempty, front-insert-only mrope client, after Rainey and
 //! Hammer (matthewhammer/ceal cc67ef1, src/apps/common/mrope.c).
 //! Both shapes use the library's binary sum. Mrope metadata is editor-only.
-//! Run with N edits seed mrope|level|fresh [counts].
+//! Run with N edits seed mrope|level|fresh `[counts]`.
 use adapton_rs::{
     cell, get,
     level_tree::{self, LevelTree, Tree},

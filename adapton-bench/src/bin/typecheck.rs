@@ -1,3 +1,4 @@
+#![expect(clippy::enum_variant_names)]
 //! The type-checking experiment in adapton-rs: adapton-ml/experiments/typecheck.ml ported step for step (the language, the
 //! checker, the programs, the edits, the order of operations and the OUT lines), so that its history agrees item for
 //! item with adapton-ml's. See typecheck.ml for the language and the incremental program; in short, the context is a
@@ -10,9 +11,9 @@
 //!       "OUT [...]": for each definition in order, its type's code times 100 plus its errors (Int 0, Float 1, Bool 2,
 //!       Unknown 3), as tools/typecheck_ref.py computes it from scratch. Writes the history to the file named.
 //!
-//!   typecheck study SHAPE N K trie|shallow|direct|shared [CYCLES]
+//!   typecheck study SHAPE N K trie|shallow|direct|shared `[CYCLES]`
 //!       Performance experiment with full result checks. See tools/tc3.
-//!   typecheck bench SHAPE N K [DEPTH]
+//!   typecheck bench SHAPE N K `[DEPTH]`
 //!       Performance mode, no history: one JSON line per edit, as typecheck.ml's bench prints.
 use std::cell::Cell as StdCell;
 use std::rc::Rc;
